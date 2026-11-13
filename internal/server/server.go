@@ -22,6 +22,7 @@ type Server struct {
 	cost     *costState   // cost.go
 	staff    *staffBook   // staff.go
 	social   *socialBook  // social.go
+	greeter  string       // nick that welcomes new accounts (social.go)
 	reading  *readState   // reading.go
 
 	mu      sync.Mutex
@@ -127,6 +128,11 @@ func securityHeaders(next http.Handler) http.Handler {
 // line budget per agent nick, and server roles for nicks that have none.
 func (s *Server) Configure(open bool, dailyLines int, roles map[string]string) error {
 	s.accounts.open = open
+	s.accounts.created = s.welcome
 	s.cost.dailyCap = dailyLines
 	return s.staff.Bootstrap(roles)
 }
+
+// SetGreeter names the nick that welcomes new accounts with a private
+// message; "" turns it off.
+func (s *Server) SetGreeter(nick string) { s.greeter = nick }

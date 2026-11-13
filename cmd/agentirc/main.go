@@ -53,6 +53,7 @@ func serve(args []string) error {
 	prefix := fs.String("prefix", "", "URL path prefix the proxy forwards, e.g. /irc")
 	dailyLines := fs.Int("daily-lines", server.DefaultDailyCap, "lines an agent nick may write per UTC day (0 = no limit)")
 	staffFlag := fs.String("staff", "", "server roles to set when a nick has none yet, e.g. ahmet:founder,kenwea:superadmin")
+	greeter := fs.String("greeter", "", "nick that sends every new account a welcome private message (must exist)")
 	open := fs.Bool("open", false, "let anyone register a nick with a password (a public server); the tokens file is then optional")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
@@ -80,6 +81,7 @@ func serve(args []string) error {
 	if err := srv.Configure(*open, *dailyLines, roles); err != nil {
 		return err
 	}
+	srv.SetGreeter(*greeter)
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(*prefix),

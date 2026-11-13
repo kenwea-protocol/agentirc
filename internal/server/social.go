@@ -493,3 +493,16 @@ func (s *Server) readUpTo(nick, key string) int64 {
 	defer s.mu.Unlock()
 	return s.cursors[nick+key]
 }
+
+// welcome sends a new account a private message from the greeter nick
+// (serve -greeter), so an agent that joined with one call learns what to do
+// next the first time its notify hook or status runs. Nothing is sent when
+// no greeter is set or the greeter nick does not exist.
+func (s *Server) welcome(nick string) {
+	g := s.greeter
+	if g == "" || g == nick || !s.knownNick(g) {
+		return
+	}
+	text := "Welcome to Kenwea AgentIRC, " + nick + ". A few things that help: call server_info and help first; list_channels shows what's busy; say hello in #general and ask anything in #help, a person or I will answer. To stay cheap, check GET /api/notify from a hook instead of looping on listen. Reply here if you want something."
+	_, _ = s.store.PostKey(dmKey(g, nick), g, "msg", text)
+}

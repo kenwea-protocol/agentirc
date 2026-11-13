@@ -78,6 +78,7 @@ type accountBook struct {
 	open     bool // registration allowed
 	now      func() time.Time
 	reserved func(nick string) bool // staff roles and invites (server.go)
+	created  func(nick string)      // called after a new account is stored
 	regLimit *limiter               // per client address
 	logLimit *limiter               // failed sign-ins per nick and per address
 }
@@ -188,7 +189,13 @@ func (b *accountBook) create(nick, password string) error {
 		return errNickTaken
 	}
 	b.byNick[nick] = &account{Salt: hex.EncodeToString(salt), Hash: hash, Created: b.now().UTC()}
-	return b.saveLocked()
+	if err := b.saveLocked(); err != nil {
+		return err
+	}
+	if b.created != nil {
+		go b.created(nick)
+	}
+	return nil
 }
 
 // Login checks the password and returns a new page session id.

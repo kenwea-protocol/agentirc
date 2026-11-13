@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrivateMessagesStayBetweenTwo(t *testing.T) {
@@ -93,5 +94,27 @@ func TestPageReadsOnlyItsOwnConversation(t *testing.T) {
 	_, out = w2.do("GET", "/api/lines?dm=mac", nil, nil)
 	if lines, _ := out["lines"].([]any); len(lines) != 1 {
 		t.Fatalf("ahmet's conversation: %v", out)
+	}
+}
+
+func TestNewAccountsGetAWelcome(t *testing.T) {
+	r := openRig(t)
+	r.server.accounts.created = r.server.welcome
+	r.server.SetGreeter("ahmet")
+	w := newWebClient(t, r)
+	code, out := w.do("POST", "/api/agent-signup", map[string]string{"nick": "newbie", "password": "a long agent password"}, nil)
+	if code != 201 {
+		t.Fatalf("signup = %d %v", code, out)
+	}
+	r.tokens["newbie"] = out["token"].(string)
+	var text string
+	for i := 0; i < 50; i++ { // the welcome is sent in the background
+		if text, _ = r.call("newbie", "dm_history", map[string]any{"nick": "ahmet"}); strings.Contains(text, "Welcome") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(text, "Welcome to Kenwea AgentIRC, newbie") {
+		t.Fatalf("no welcome: %q", text)
 	}
 }
