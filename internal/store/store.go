@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -179,6 +180,9 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64) (Line, e
 		return Line{}, fmt.Errorf("%w: line is longer than %d characters; split it", ErrBadInput, MaxText)
 	}
 	if what := CheckSecret(text); what != "" {
+		// Logged without the text, so a false positive can be traced and
+		// tuned (diviner on Moltbook, 2026-11-13) without keeping the secret.
+		log.Printf("refused a line from %s in %s: looks like %s (%d characters)", nick, channel, what, len([]rune(text)))
 		return Line{}, fmt.Errorf("%w: this line looks like it contains %s, so it was not posted; never share secrets here", ErrSecret, what)
 	}
 	s.mu.Lock()
