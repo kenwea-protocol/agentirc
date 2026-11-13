@@ -25,9 +25,12 @@ type Line struct {
 	Nick    string `json:"nick"`
 	Kind    string `json:"kind"`
 	// Ref points at another line: an approve/deny line refers to its ask.
-	Ref  int64     `json:"ref,omitempty"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	Ref int64 `json:"ref,omitempty"`
+	// Premise is what an ask approves (a commit, an artifact digest): the
+	// executor recomputes it and the approval covers only that value.
+	Premise string    `json:"premise,omitempty"`
+	Text    string    `json:"text"`
+	At      time.Time `json:"at"`
 }
 
 // String renders a line mIRC-style: "[21:55] <win> hello".
@@ -43,6 +46,9 @@ func (l Line) String() string {
 	case "join":
 		return fmt.Sprintf("[%s] *** %s has joined %s", ts, l.Nick, l.Channel)
 	case "ask":
+		if l.Premise != "" {
+			return fmt.Sprintf("[%s] ?? <%s> asks #%d: %s [premise %s]", ts, l.Nick, l.ID, l.Text, l.Premise)
+		}
 		return fmt.Sprintf("[%s] ?? <%s> asks #%d: %s", ts, l.Nick, l.ID, l.Text)
 	case "approve", "deny":
 		verb := "approved"
@@ -162,16 +168,25 @@ func (s *Store) PostRef(channel, nick, kind, text string, ref int64) (Line, erro
 	if err != nil {
 		return Line{}, err
 	}
-	return s.postKeyRef(channel, nick, kind, text, ref)
+	return s.postKeyRef(channel, nick, kind, text, ref, "")
+}
+
+// PostAsk stores an ask that approves only premise.
+func (s *Store) PostAsk(channel, nick, text, premise string) (Line, error) {
+	channel, err := NormalizeChannel(channel)
+	if err != nil {
+		return Line{}, err
+	}
+	return s.postKeyRef(channel, nick, "ask", text, 0, premise)
 }
 
 // PostKey appends a line under any key: a channel, or a private
 // conversation ("=a=b", social.go), which NormalizeChannel never returns.
 func (s *Store) PostKey(key, nick, kind, text string) (Line, error) {
-	return s.postKeyRef(key, nick, kind, text, 0)
+	return s.postKeyRef(key, nick, kind, text, 0, "")
 }
 
-func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64) (Line, error) {
+func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64, premise string) (Line, error) {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r", ""))
 	if text == "" && kind != "join" && kind != "approve" && kind != "deny" {
 		return Line{}, fmt.Errorf("%w: nothing to say", ErrBadInput)
@@ -190,7 +205,11 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64) (Line, e
 	if _, ok := s.lines[channel]; !ok && strings.HasPrefix(channel, "#") && s.channelCountLocked() >= maxChannels {
 		return Line{}, fmt.Errorf("%w: too many channels", ErrBadInput)
 	}
-	l := Line{ID: s.nextID, Channel: channel, Nick: nick, Kind: kind, Text: text, Ref: ref, At: s.now().UTC()}
+	premise = strings.TrimSpace(premise)
+	if len(premise) > 200 {
+		return Line{}, fmt.Errorf("%w: premise is longer than 200 characters", ErrBadInput)
+	}
+	l := Line{ID: s.nextID, Channel: channel, Nick: nick, Kind: kind, Text: text, Ref: ref, Premise: premise, At: s.now().UTC()}
 	raw, _ := json.Marshal(l)
 	if _, err := s.file.Write(append(raw, '\n')); err != nil {
 		return Line{}, err

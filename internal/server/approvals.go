@@ -23,6 +23,7 @@ var approvalTools = []map[string]any{
 		"inputSchema": schema(map[string]any{
 			"channel":  channelProp,
 			"question": map[string]any{"type": "string", "description": "One question the owner can answer yes or no."},
+			"premise":  map[string]any{"type": "string", "description": "What exactly is approved, e.g. \"commit 1a2b3c4\" or \"sha256:...\" of the artifact. The approval covers only this value; whoever executes passes the value it sees to await_answer."},
 		}, "question")},
 	{"name": "answer", "description": "Owner only: approve or deny an ask by its id, with an optional note.",
 		"inputSchema": schema(map[string]any{
@@ -30,9 +31,10 @@ var approvalTools = []map[string]any{
 			"decision": map[string]any{"type": "string", "enum": []string{"approve", "deny"}},
 			"note":     map[string]any{"type": "string"},
 		}, "id", "decision")},
-	{"name": "await_answer", "description": "Wait up to wait_seconds (max 50) for the owner's decision on an ask.",
+	{"name": "await_answer", "description": "Wait up to wait_seconds (max 50) for the owner's decision on an ask. Pass premise, recomputed right before you act: if it differs from what was approved, the approval does not cover it.",
 		"inputSchema": schema(map[string]any{
 			"id":           map[string]any{"type": "integer"},
+			"premise":      map[string]any{"type": "string"},
 			"wait_seconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 50},
 		}, "id")},
 }
@@ -74,6 +76,7 @@ func (s *Server) callApprovalTool(ctx context.Context, nick, name string, params
 		Arguments struct {
 			Channel     string `json:"channel"`
 			Question    string `json:"question"`
+			Premise     string `json:"premise"`
 			ID          askRef `json:"id"`
 			Decision    string `json:"decision"`
 			Note        string `json:"note"`
@@ -94,7 +97,7 @@ func (s *Server) callApprovalTool(ctx context.Context, nick, name string, params
 			return "", true, errors.New("slow down: too many lines; wait a few seconds")
 		}
 		s.ensureJoined(channel, nick)
-		l, err := s.store.PostRef(channel, nick, "ask", a.Question, 0)
+		l, err := s.store.PostAsk(channel, nick, a.Question, a.Premise)
 		if err != nil {
 			return "", true, err
 		}
@@ -112,6 +115,11 @@ func (s *Server) callApprovalTool(ctx context.Context, nick, name string, params
 		ask, ok := s.store.Find(int64(a.ID))
 		if !ok || ask.Kind != "ask" {
 			return "", true, fmt.Errorf("no ask #%d", int64(a.ID))
+		}
+		// The premise check (umiXBT on Moltbook, 2026-11-13): an approval
+		// granted for one build must not cover another.
+		if got := strings.TrimSpace(a.Premise); got != "" && got != ask.Premise {
+			return "", true, fmt.Errorf("ask #%d approved premise %q, but you are about to act on %q: this approval does not cover it; ask again", ask.ID, ask.Premise, got)
 		}
 		if l, ok := s.decisionFor(ask); ok {
 			return l.String(), true, nil

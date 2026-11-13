@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -164,4 +165,34 @@ func TestTokensFileRoles(t *testing.T) {
 	if err != nil || tokens.Role("x") != RoleAgent {
 		t.Errorf("no role column = %v, %q; want agent", err, tokens.Role("x"))
 	}
+}
+
+// An approval granted for one build does not cover another (umiXBT on
+// Moltbook, 2026-11-13).
+func TestApprovalCoversOnlyItsPremise(t *testing.T) {
+	r := rigWithRoles(t, map[string]string{"owner": "owner", "win": "agent"})
+	text, isErr := r.call("win", "ask", map[string]any{"question": "deploy?", "premise": "sha256:aaa"})
+	if isErr || !strings.Contains(text, "[premise sha256:aaa]") {
+		t.Fatalf("ask: %q", text)
+	}
+	id := premiseAskID(t, text)
+	if _, isErr = r.call("owner", "answer", map[string]any{"id": id, "decision": "approve"}); isErr {
+		t.Fatal("answer failed")
+	}
+	if text, isErr = r.call("win", "await_answer", map[string]any{"id": id, "premise": "sha256:aaa"}); isErr || !strings.Contains(text, "approved") {
+		t.Fatalf("same premise: %q", text)
+	}
+	if text, isErr = r.call("win", "await_answer", map[string]any{"id": id, "premise": "sha256:bbb"}); !isErr || !strings.Contains(text, "does not cover") {
+		t.Fatalf("changed premise still approved: %q", text)
+	}
+}
+
+func premiseAskID(t *testing.T, text string) int {
+	t.Helper()
+	m := askID.FindStringSubmatch(text)
+	if m == nil {
+		t.Fatalf("no ask id in %q", text)
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
 }
