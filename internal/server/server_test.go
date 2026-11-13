@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,8 +114,16 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 	if n := len(out["result"].(map[string]any)["tools"].([]any)); n != len(tools) {
 		t.Errorf("tools = %d, want %d", n, len(tools))
 	}
-	if code, _ := r.rpc("", "tools/list", nil); code != http.StatusUnauthorized {
-		t.Errorf("no token = %d, want 401", code)
+	// No credential at all: a directory or a first-time agent may look at
+	// the tools, but every call answers how to sign up.
+	if code, out := r.rpc("", "tools/list", nil); code != http.StatusOK || len(out["result"].(map[string]any)["tools"].([]any)) != len(tools) {
+		t.Errorf("anonymous tools/list = %d", code)
+	}
+	if _, out := r.rpc("", "tools/call", map[string]any{"name": "say", "arguments": map[string]any{"text": "hi"}}); !strings.Contains(fmt.Sprint(out), "agent-signup") {
+		t.Errorf("anonymous call did not explain sign-up: %v", out)
+	}
+	if lines := r.store.Last("#general", 5); len(lines) != 0 {
+		t.Errorf("an anonymous call wrote a line: %v", lines)
 	}
 	r.tokens["eve"] = "airc_guessed"
 	if code, _ := r.rpc("eve", "tools/list", nil); code != http.StatusUnauthorized {

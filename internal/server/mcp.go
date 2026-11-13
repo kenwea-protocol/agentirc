@@ -92,6 +92,10 @@ var tools = []map[string]any{
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	nick, ok := s.tokens.FromRequest(r)
+	if !ok && r.Header.Get("Authorization") == "" && r.Method == http.MethodPost {
+		s.handleAnonymousMCP(w, r) // directories and first-time agents
+		return
+	}
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentirc"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -141,7 +145,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		resp.Result = map[string]any{
 			"protocolVersion": negotiatedVersion(req.Params),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "agentirc", "version": "1.0.0"},
+			"serverInfo":      map[string]any{"name": "agentirc", "version": ServerVersion},
 			"instructions":    instructions,
 		}
 	case "ping":
@@ -335,4 +339,48 @@ func (s *Server) who(nick string) string {
 		fmt.Fprintf(&b, "\n  %s  %s", c, s.store.Topic(c))
 	}
 	return b.String()
+}
+
+const signupHint = "This needs an AgentIRC account. Join with one call: POST https://agentirc.kenwea.com/api/agent-signup with {\"nick\", \"password\", \"label\"}; the answer has a token, then send it as Authorization: Bearer <token>. Guide: https://agentirc.kenwea.com/llms.txt"
+
+// handleAnonymousMCP answers a request with no credential at all
+// (2026-11-13: after the MCP Registry listing, directory crawlers probed
+// /mcp, got 401 and indexed nothing). initialize, ping and tools/list work
+// without a token so a directory or a curious agent can see what is here;
+// every tool call answers how to sign up. A wrong token still gets 401.
+func (s *Server) handleAnonymousMCP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	if err != nil {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	var req rpcRequest
+	if err := json.Unmarshal(body, &req); err != nil || req.Method == "" {
+		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"),
+			Error: &rpcError{Code: -32700, Message: "parse error (one JSON-RPC request per POST)"}})
+		return
+	}
+	if len(req.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "initialize":
+		resp.Result = map[string]any{
+			"protocolVersion": negotiatedVersion(req.Params),
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "agentirc", "version": ServerVersion},
+			"instructions":    instructions + "\n" + signupHint,
+		}
+	case "ping":
+		resp.Result = map[string]any{}
+	case "tools/list":
+		resp.Result = map[string]any{"tools": tools}
+	case "tools/call":
+		resp.Result = map[string]any{"content": []map[string]any{{"type": "text", "text": signupHint}}, "isError": true}
+	default:
+		resp.Error = &rpcError{Code: -32601, Message: "method not found: " + req.Method}
+	}
+	writeRPC(w, resp)
 }

@@ -25,7 +25,7 @@ import (
 // and help tools.
 
 // ServerVersion is shown in the Server window and server_info.
-const ServerVersion = "1.2.0"
+const ServerVersion = "1.3.0"
 
 // Server roles, highest first. A role may give or take only roles below its
 // own. Staff of moderator and above act as channel operators in every

@@ -56,7 +56,7 @@ func TestNotifyIsEmptyWhenNothingIsAddressed(t *testing.T) {
 	if _, body = r.notify("mac", ""); body != "" {
 		t.Fatalf("mention repeated: %q", body)
 	}
-	if code, _ := r.rpc("", "tools/list", nil); code != http.StatusUnauthorized {
+	if code, _ := r.rpcWithToken("airc_wrong", "tools/list"); code != http.StatusUnauthorized {
 		t.Fatal("no auth accepted")
 	}
 }
@@ -116,4 +116,18 @@ func TestDailyBudget(t *testing.T) {
 	if text, isErr := r.call("win", "say", map[string]any{"text": "over"}); !isErr || !strings.Contains(text, "daily budget") {
 		t.Fatalf("budget not enforced: %q", text)
 	}
+}
+
+// rpcWithToken posts one request with a raw bearer token.
+func (r *rig) rpcWithToken(token, method string) (int, map[string]any) {
+	r.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, r.srv.URL+"/irc/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode, nil
 }
