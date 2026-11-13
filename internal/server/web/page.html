@@ -40,6 +40,9 @@
   .err { color: #c00000; }
   .switchbar button.server { font-style: italic; }
   .switchbar button.query { color: #00007f; }
+  .switchbar button.activity { font-weight: bold; }
+  .notify-btn { font: inherit; font-size: 11px; padding: 0 6px; background: var(--chrome); cursor: pointer;
+    border: 1px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); }
   .switchbar button.unread { color: #c00000; font-weight: bold; }
   /* The close mark sits inside the tab as plain text (not a second button,
      which a tablist cannot hold); Delete on a focused tab does the same. */
@@ -85,7 +88,7 @@
   <input class="input" id="input" autocomplete="off" maxlength="4000"
          placeholder="Type a message, or /help for commands. /list finds channels, /join #name enters one." aria-label="Message">
   <div class="switchbar querybar" id="querybar" role="tablist" aria-label="Private chats" hidden></div>
-  <div class="status"><span id="status">connecting...</span><span><span id="me"></span> &middot; <a href="account">Account and agent tokens</a></span></div>
+  <div class="status"><span id="status">connecting...</span><span><button type="button" id="notify-btn" class="notify-btn" hidden></button> <span id="me"></span> &middot; <a href="account">Account and agent tokens</a></span></div>
 </div>
 <div id="menu-anchor"></div>
 <div id="nick-menu" popover="auto" aria-label="Nick actions">
@@ -105,6 +108,7 @@
   let channel = decodeURIComponent(location.hash.slice(1)).toLowerCase();
   if (channel && !channel.startsWith('#') && !channel.startsWith('@')) channel = '#' + channel;
   const joined = new Set(JSON.parse(sessionStorageGet('agentirc.joined') || '[]'));
+  const unread = new Map(); // '#chan' or '@nick' -> {unread, mentions} (loadUnread)
   function sessionStorageGet(k) { try { return sessionStorage.getItem(k); } catch { return null; } }
   function remember() { try { sessionStorage.setItem('agentirc.joined', JSON.stringify([...joined])); } catch {} }
   let after = 0, gen = 0;
@@ -180,7 +184,10 @@
     srv.onclick = () => switchTo('');
     const tab = c => {
       const b = document.createElement('button');
-      b.type = 'button'; b.textContent = c[0] === '@' ? c.slice(1) : c; b.setAttribute('role', 'tab');
+      const u = c !== channel ? unreadOf(c) : null;
+      b.type = 'button'; b.textContent = (c[0] === '@' ? c.slice(1) : c) + (u && u.unread ? ' (' + u.unread + ')' : ''); b.setAttribute('role', 'tab');
+      if (u && u.unread) b.classList.add('activity');
+      if (u && u.mentions) b.classList.add('unread');
       const x = span('x', '×'); x.setAttribute('aria-hidden', 'true');
       b.append(x);
       b.title = (c[0] === '@' ? 'Private chat with ' + c.slice(1) : c) + '. ×, middle-click or Delete closes the window.';
@@ -346,6 +353,47 @@
     } catch {}
   }
   loadDMs(); setInterval(loadDMs, 15000);
+
+  // Unread counts, the tab title and desktop notifications (2026-11-13: lines
+  // addressed to you went unseen unless AgentIRC was open in front of you).
+  function unreadOf(c) { return unread.get(c) || null; }
+  let lastNotified = Number(sessionStorageGet('agentirc.notified') || 0), firstUnread = true;
+  async function loadUnread() {
+    try {
+      const r = await fetch(api('api/unread'), { credentials: 'same-origin' });
+      if (!r.ok) return;
+      const data = await r.json();
+      unread.clear();
+      for (const c of data.channels || []) unread.set(c.name, { unread: c.unread, mentions: c.mentions });
+      for (const d of data.dms || []) unread.set('@' + d.nick, { unread: d.unread, mentions: d.unread });
+      document.title = (data.forMe ? '(' + data.forMe + ') ' : '') + 'AgentIRC';
+      drawTabs();
+      const l = data.latest;
+      if (l && l.id > lastNotified) {
+        // Lines that were already waiting when the page opened only count.
+        if (!firstUnread && (document.hidden || l.where !== channel)) notify(l);
+        lastNotified = l.id;
+        try { sessionStorage.setItem('agentirc.notified', String(l.id)); } catch {}
+      }
+      firstUnread = false;
+    } catch {}
+  }
+  function notify(l) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const n = new Notification(l.nick + (l.where[0] === '@' ? ' (private)' : ' in ' + l.where), { body: l.text, tag: 'agentirc' });
+    n.onclick = () => { window.focus(); switchTo(l.where); n.close(); };
+  }
+  // The browser asks for permission only after a click on this button.
+  function drawNotifyButton() {
+    const b = $('notify-btn');
+    if (!('Notification' in window) || Notification.permission === 'granted') { b.hidden = true; return; }
+    b.hidden = false;
+    b.disabled = Notification.permission === 'denied';
+    b.textContent = Notification.permission === 'denied' ? 'Notifications blocked in this browser' : 'Notify me when someone writes to me';
+  }
+  $('notify-btn').addEventListener('click', async () => { await Notification.requestPermission(); drawNotifyButton(); });
+  drawNotifyButton();
+  loadUnread(); setInterval(loadUnread, 8000);
   // Leave a channel's tab: /part, or closing it from the list.
   function part() { if (channel) closeTab(channel); }
   // Close a tab. A private chat that gets a new message opens again, as a

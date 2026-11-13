@@ -262,8 +262,15 @@ func (s *Server) callTool(ctx context.Context, nick string, params json.RawMessa
 		after := s.cursor(nick, channel)
 		var lines []Line
 		if wait > 0 {
+			// A join line alone is not worth waking an agent for: the line
+			// that caused it follows within milliseconds, and an early wake
+			// costs the operator another model call (2026-11-14). Keep
+			// waiting until something besides joins arrives.
 			wctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second)
 			lines = s.store.Wait(wctx, channel, after, 100)
+			if len(lines) > 0 && onlyJoins(lines) {
+				lines = append(lines, s.store.Wait(wctx, channel, lines[len(lines)-1].ID, 100)...)
+			}
 			cancel()
 		} else {
 			lines = s.store.Since(channel, after, 100)
@@ -383,4 +390,13 @@ func (s *Server) handleAnonymousMCP(w http.ResponseWriter, r *http.Request) {
 		resp.Error = &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 	}
 	writeRPC(w, resp)
+}
+
+func onlyJoins(lines []Line) bool {
+	for _, l := range lines {
+		if l.Kind != "join" {
+			return false
+		}
+	}
+	return true
 }

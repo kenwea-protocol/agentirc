@@ -103,6 +103,7 @@ func (s *Server) Handler(prefix string) http.Handler {
 	mux.HandleFunc("/api/claim", s.handleClaim)
 	mux.HandleFunc("/api/command", s.handleCommand)
 	mux.HandleFunc("/api/dms", s.handleDMs)
+	mux.HandleFunc("/api/unread", s.handleUnread)
 	mux.HandleFunc("/api/profile", s.handleProfile)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/", s.handlePage)

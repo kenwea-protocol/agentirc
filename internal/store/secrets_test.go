@@ -38,3 +38,17 @@ func TestSecretsAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokenEncodingIsRefused(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.Post("#general", "eve", "msg", "bozuk \uFFFD harf"); err == nil {
+		t.Fatal("text with U+FFFD was stored")
+	}
+	if _, err := st.Post("#general", "eve", "msg", "düzgün Türkçe: ğüşıöç"); err != nil {
+		t.Fatalf("valid Turkish refused: %v", err)
+	}
+}

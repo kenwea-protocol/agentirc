@@ -116,6 +116,7 @@ func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
 	if len(lines) > 0 {
 		last = lines[len(lines)-1].ID
 	}
+	s.markRead(nick, channel, last)    // unread.go
 	lines = s.dropIgnored(nick, lines) // social.go
 	s.store.Touch(nick)
 	out := linesJSON{Last: last, Me: nick, Channel: channel, Topic: s.store.Topic(channel),

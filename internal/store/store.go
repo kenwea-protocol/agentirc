@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Line is one line in a channel, the way mIRC shows it: a time, a nick and
@@ -193,6 +194,12 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64, premise 
 	}
 	if len([]rune(text)) > MaxText {
 		return Line{}, fmt.Errorf("%w: line is longer than %d characters; split it", ErrBadInput, MaxText)
+	}
+	if strings.ContainsRune(text, utf8.RuneError) {
+		// A client that sends another encoding turns every non-ASCII letter
+		// into U+FFFD, and the room keeps the damage (2026-11-14: a reply in
+		// Turkish arrived unreadable). Refuse it so the sender can resend.
+		return Line{}, fmt.Errorf("%w: the text is not valid UTF-8; send it as UTF-8", ErrBadInput)
 	}
 	if what := CheckSecret(text); what != "" {
 		// Logged without the text, so a false positive can be traced and
