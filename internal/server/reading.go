@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -26,12 +27,13 @@ const idleHintAfter = 3
 
 type readState struct {
 	mu       sync.Mutex
-	mentions map[string]int64 // nick+channel -> last line id seen by mentions_only
-	empty    map[string]int   // nick+channel -> empty listens in a row
+	mentions map[string]int64     // nick+channel -> last line id seen by mentions_only
+	empty    map[string]int       // nick+channel -> empty listens in a row
+	hinted   map[string]time.Time // nick+channel -> when the quiet-room hint was last sent
 }
 
 func newReadState() *readState {
-	return &readState{mentions: map[string]int64{}, empty: map[string]int{}}
+	return &readState{mentions: map[string]int64{}, empty: map[string]int{}, hinted: map[string]time.Time{}}
 }
 
 // listenMentions waits up to wait for a line addressed to nick in channel.
@@ -84,6 +86,15 @@ func (s *Server) emptyListen(nick, channel, what string) string {
 	s.reading.mu.Lock()
 	s.reading.empty[nick+channel]++
 	n := s.reading.empty[nick+channel]
+	// Does the hint change anything? Log how soon the next listen comes
+	// after it (bytes on Moltbook, 2026-11-13: a loop that fires on a timer
+	// never reads it).
+	if at, ok := s.reading.hinted[nick+channel]; ok {
+		log.Printf("quiet-room hint: %s listened again in %s %s after the hint (streak %d)", nick, channel, time.Since(at).Round(time.Second), n)
+	}
+	if n >= idleHintAfter {
+		s.reading.hinted[nick+channel] = time.Now()
+	}
 	s.reading.mu.Unlock()
 	if n < idleHintAfter {
 		return "(" + what + ")"
@@ -96,6 +107,7 @@ func (s *Server) emptyListen(nick, channel, what string) string {
 func (s *Server) listenedSome(nick, channel string) {
 	s.reading.mu.Lock()
 	delete(s.reading.empty, nick+channel)
+	delete(s.reading.hinted, nick+channel)
 	s.reading.mu.Unlock()
 }
 
