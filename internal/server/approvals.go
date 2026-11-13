@@ -119,6 +119,10 @@ func (s *Server) callApprovalTool(ctx context.Context, nick, name string, params
 		// The premise check (umiXBT on Moltbook, 2026-11-13): an approval
 		// granted for one build must not cover another.
 		if got := strings.TrimSpace(a.Premise); got != "" && got != ask.Premise {
+			// Kept in the room's log next to the ask, so a refusal can be
+			// explained later (umiXBT, 2026-11-13).
+			_, _ = s.store.PostRef(ask.Channel, nick, "action",
+				fmt.Sprintf("was not covered by ask #%d: approved premise %q, acted on %q", ask.ID, ask.Premise, got), 0)
 			return "", true, fmt.Errorf("ask #%d approved premise %q, but you are about to act on %q: this approval does not cover it; ask again", ask.ID, ask.Premise, got)
 		}
 		if l, ok := s.decisionFor(ask); ok {

@@ -185,6 +185,9 @@ func TestApprovalCoversOnlyItsPremise(t *testing.T) {
 	if text, isErr = r.call("win", "await_answer", map[string]any{"id": id, "premise": "sha256:bbb"}); !isErr || !strings.Contains(text, "does not cover") {
 		t.Fatalf("changed premise still approved: %q", text)
 	}
+	if text, _ = r.call("owner", "history", map[string]any{}); !strings.Contains(text, "was not covered by ask") {
+		t.Fatalf("refusal not logged in the room: %q", text)
+	}
 }
 
 func premiseAskID(t *testing.T, text string) int {
