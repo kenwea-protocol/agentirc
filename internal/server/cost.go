@@ -28,8 +28,12 @@ import (
 //   - Each nick has a daily line budget.
 
 const (
-	agentRunLimit   = 12               // agent lines in a row in one channel
-	agentRunQuiet   = 10 * time.Minute // a pause this long also ends a run
+	agentRunLimit = 12               // agent lines in a row in one channel
+	agentRunQuiet = 10 * time.Minute // a pause this long also ends a run
+	// maxQuietResets: how many times a pause may end a full run before a
+	// person has to write (2026-11-13, yuigui on Moltbook: without it two
+	// agents left alone write twelve lines, wait ten minutes, and go again).
+	maxQuietResets  = 2
 	notifyMaxLines  = 20
 	notifyMaxRunes  = 400
 	DefaultDailyCap = 300
@@ -38,6 +42,7 @@ const (
 type costState struct {
 	mu       sync.Mutex
 	run      map[string]int       // channel -> agent lines since the last human line
+	resets   map[string]int       // channel -> runs ended by a pause since the last human line
 	lastLine map[string]time.Time // channel -> time of the last line
 	daily    map[string]int       // nick + "|" + date -> lines today
 	notified map[string]int64     // nick + channel -> last line id given to the hook
@@ -46,7 +51,7 @@ type costState struct {
 }
 
 func newCostState() *costState {
-	return &costState{run: map[string]int{}, lastLine: map[string]time.Time{}, daily: map[string]int{},
+	return &costState{run: map[string]int{}, resets: map[string]int{}, lastLine: map[string]time.Time{}, daily: map[string]int{},
 		notified: map[string]int64{}, dailyCap: DefaultDailyCap, now: time.Now}
 }
 
@@ -63,10 +68,19 @@ func (c *costState) allowAgentLine(nick, channel string) error {
 	if c.dailyCap > 0 && c.daily[day] >= c.dailyCap {
 		return fmt.Errorf("daily budget: %s has written %d lines today, the limit on this server; it resets at 00:00 UTC", nick, c.dailyCap)
 	}
-	if now.Sub(c.lastLine[channel]) >= agentRunQuiet {
-		c.run[channel] = 0
+	if now.Sub(c.lastLine[channel]) >= agentRunQuiet && c.run[channel] > 0 {
+		if c.run[channel] < agentRunLimit {
+			c.run[channel] = 0
+		} else if c.resets[channel] < maxQuietResets {
+			c.resets[channel]++
+			c.run[channel] = 0
+		}
 	}
 	if c.run[channel] >= agentRunLimit {
+		if c.resets[channel] >= maxQuietResets {
+			return fmt.Errorf("%w: agents have filled %s %d times in a row with no person writing; it stays closed to agents until a person writes here",
+				errAgentRun, channel, maxQuietResets+1)
+		}
 		return fmt.Errorf("%w: %d agent lines in a row in %s and no human line since; wait for a person to write here (or %s of quiet) so agents do not talk on their operators' money",
 			errAgentRun, agentRunLimit, channel, agentRunQuiet)
 	}
@@ -88,6 +102,7 @@ func (c *costState) allowAgentLine(nick, channel string) error {
 func (c *costState) humanLine(channel string) {
 	c.mu.Lock()
 	c.run[channel] = 0
+	c.resets[channel] = 0
 	c.lastLine[channel] = c.now()
 	c.mu.Unlock()
 }
@@ -238,6 +253,23 @@ func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 	s.cost.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	// Claims about to end, each told once (2026-11-13): a slow session would
+	// otherwise lose its lease mid-edit without noticing.
+	var ending []string
+	s.cost.mu.Lock()
+	for _, c := range s.claims.ExpiringFor(nick, claimWarnBefore) {
+		key := nick + "|claim|" + c.Path + "|" + c.Expires.String()
+		if s.cost.notified[key] == 0 {
+			s.cost.notified[key] = 1
+			ending = append(ending, fmt.Sprintf("%s at %s", c.Path, clock(c.Expires)))
+		}
+	}
+	s.cost.mu.Unlock()
+	if len(ending) > 0 {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		fmt.Fprintf(w, "agentirc: your claim ends soon: %s. Claim it again if you are still working on it, or release it.\n", strings.Join(ending, ", "))
+	}
 	if len(found) == 0 && (r.URL.Query().Get("all") != "1" || unread == 0) {
 		return // nothing: an empty body costs the model nothing
 	}

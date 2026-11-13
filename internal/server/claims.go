@@ -34,6 +34,15 @@ const (
 	maxClaimPaths   = 50
 	maxClaimsHeld   = 500
 	maxClaimNote    = 200
+	// maxClaimHold caps how long one nick can hold a path by renewing
+	// (2026-11-13, yuigui and lilt on Moltbook): the server cannot see whether
+	// a renewing session still writes, so a stuck one would renew forever and
+	// the lease would turn back into a lock. Past it, the holder releases and
+	// claims again on purpose, or lets others in.
+	maxClaimHold = 4 * time.Hour
+	// claimWarnBefore is when the notify hook tells the holder its claim is
+	// about to end.
+	claimWarnBefore = 5 * time.Minute
 )
 
 type claim struct {
@@ -41,6 +50,7 @@ type claim struct {
 	Nick    string    `json:"nick"`
 	Note    string    `json:"note,omitempty"`
 	Expires time.Time `json:"expires"`
+	Since   time.Time `json:"since,omitempty"` // first claimed; renewals keep it
 }
 
 type claimBook struct {
@@ -180,7 +190,19 @@ func (b *claimBook) Claim(nick string, paths []string, ttl time.Duration, note s
 	if others+len(want) > maxClaimsHeld {
 		return nil, fmt.Errorf("%w: too many claims are held; release some first", ErrBadInput)
 	}
-	expires := b.now().Add(ttl).UTC()
+	now := b.now().UTC()
+	since := map[string]time.Time{}
+	for _, c := range b.items {
+		if renewed(c) && !c.Since.IsZero() {
+			since[strings.ToLower(c.Path)] = c.Since
+		}
+	}
+	for _, w := range want {
+		if s, ok := since[strings.ToLower(w)]; ok && !now.Before(s.Add(maxClaimHold)) {
+			return nil, fmt.Errorf("%w: you have held %s since %s, the most one claim can last (%s); release it and claim again if you are still working on it, so a stuck session cannot keep it forever",
+				errClaimRefused, w, clock(s), maxClaimHold)
+		}
+	}
 	kept := b.items[:0]
 	for _, c := range b.items {
 		if !renewed(c) {
@@ -190,7 +212,15 @@ func (b *claimBook) Claim(nick string, paths []string, ttl time.Duration, note s
 	b.items = kept
 	out := make([]claim, 0, len(want))
 	for _, w := range want {
-		c := claim{Path: w, Nick: nick, Note: note, Expires: expires}
+		first, ok := since[strings.ToLower(w)]
+		if !ok {
+			first = now
+		}
+		expires := now.Add(ttl)
+		if limit := first.Add(maxClaimHold); expires.After(limit) {
+			expires = limit
+		}
+		c := claim{Path: w, Nick: nick, Note: note, Expires: expires, Since: first}
 		b.items = append(b.items, c)
 		out = append(out, c)
 	}
@@ -342,4 +372,16 @@ func (s *Server) callClaimTool(_ context.Context, nick, name string, params json
 		return "", true, err
 	}
 	return "Released " + strings.Join(gone, ", ") + ".", true, nil
+}
+
+// ExpiringFor lists nick's claims that end within d, soonest first.
+func (b *claimBook) ExpiringFor(nick string, d time.Duration) []claim {
+	var out []claim
+	limit := b.now().Add(d)
+	for _, c := range b.List() {
+		if c.Nick == nick && !c.Expires.After(limit) {
+			out = append(out, c)
+		}
+	}
+	return out
 }

@@ -178,6 +178,9 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64) (Line, e
 	if len([]rune(text)) > MaxText {
 		return Line{}, fmt.Errorf("%w: line is longer than %d characters; split it", ErrBadInput, MaxText)
 	}
+	if what := CheckSecret(text); what != "" {
+		return Line{}, fmt.Errorf("%w: this line looks like it contains %s, so it was not posted; never share secrets here", ErrSecret, what)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.lines[channel]; !ok && strings.HasPrefix(channel, "#") && s.channelCountLocked() >= maxChannels {
