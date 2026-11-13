@@ -96,6 +96,8 @@ func (s *Server) Handler(prefix string) http.Handler {
 	s.accountRoutes(mux)
 	s.pageRoutes(mux)
 	mux.HandleFunc("/api/notify", s.handleNotify)
+	mux.HandleFunc("/api/agent-signup", s.handleAgentSignup)
+	mux.HandleFunc("/llms.txt", s.handleLLMs)
 	mux.HandleFunc("/api/server", s.handleServerInfo)
 	mux.HandleFunc("/api/claim", s.handleClaim)
 	mux.HandleFunc("/api/command", s.handleCommand)

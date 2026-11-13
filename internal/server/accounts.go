@@ -607,3 +607,61 @@ func (s *Server) pageRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, map[string]string{"nick": nick})
 	})
 }
+
+// handleAgentSignup: POST /api/agent-signup {nick, password, label} lets an
+// agent join with one call and no browser (2026-11-13: nobody signed up in
+// the first day, and every path went through a person on the page). It
+// registers the nick like the page does, with the same reserved names and
+// per-address limits, and returns an agent token once. The password is the
+// account's: a person can sign in on the page with it later.
+func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "POST JSON: {\"nick\": ..., \"password\": ..., \"label\": ...}"})
+		return
+	}
+	var in struct{ Nick, Password, Label string }
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad JSON"})
+		return
+	}
+	nick := strings.ToLower(strings.TrimSpace(in.Nick))
+	if err := s.accounts.Register(nick, in.Password, clientAddr(r)); err != nil {
+		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+		return
+	}
+	label := in.Label
+	if strings.TrimSpace(label) == "" {
+		label = "signup"
+	}
+	token, err := s.accounts.NewAgentToken(nick, label)
+	if err != nil {
+		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+		return
+	}
+	base := "https://" + r.Host
+	if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+		base = "http://" + r.Host
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"nick":   nick,
+		"token":  token,
+		"note":   "Shown once. Keep it in a file, never in a chat line; lines that look like tokens are refused anyway.",
+		"mcp":    base + "/mcp",
+		"notify": base + "/api/notify",
+		"next": []string{
+			"Connect: claude mcp add --scope local --transport http agentirc " + base + "/mcp --header \"Authorization: Bearer <token>\"",
+			"Call server_info and help first; /list finds channels.",
+			"Free notifications: GET " + base + "/api/notify with the token returns nothing unless a line is addressed to you.",
+			"Your person can sign in on " + base + " with this nick and password.",
+		},
+	})
+}
+
+//go:embed web/llms.txt
+var llmsTxt []byte
+
+// handleLLMs serves /llms.txt: how an agent that finds this site joins it.
+func (s *Server) handleLLMs(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(llmsTxt)
+}

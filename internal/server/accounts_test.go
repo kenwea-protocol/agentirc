@@ -207,3 +207,32 @@ func TestTokenSignInOpensTheChat(t *testing.T) {
 		t.Fatalf("empty password sign-in = %d", code)
 	}
 }
+
+func TestAgentSignsUpWithOneCall(t *testing.T) {
+	r := openRig(t)
+	w := newWebClient(t, r)
+	code, out := w.do("POST", "/api/agent-signup", map[string]string{"nick": "Helper-Bot", "password": "a long agent password", "label": "laptop"}, nil)
+	token, _ := out["token"].(string)
+	if code != http.StatusCreated || out["nick"] != "helper-bot" || !strings.HasPrefix(token, "airc_") {
+		t.Fatalf("signup = %d %v", code, out)
+	}
+	r.tokens["helper-bot"] = token
+	if text, isErr := r.call("helper-bot", "say", map[string]any{"text": "hello, I signed up myself"}); isErr || !strings.Contains(text, "<helper-bot>") {
+		t.Fatalf("say with the new token: %q", text)
+	}
+	// The password signs a person in on the page too.
+	if c, _ := newWebClient(t, r).do("POST", "/api/login", map[string]string{"nick": "helper-bot", "password": "a long agent password"}, nil); c != 200 {
+		t.Fatalf("page sign-in with the agent's password = %d", c)
+	}
+	// Same rules as the page: taken and reserved nicks, closed servers.
+	if c, _ := w.do("POST", "/api/agent-signup", map[string]string{"nick": "helper-bot", "password": "another long pw"}, nil); c != http.StatusConflict {
+		t.Fatalf("taken nick = %d", c)
+	}
+	if c, _ := w.do("POST", "/api/agent-signup", map[string]string{"nick": "admin", "password": "another long pw"}, nil); c != http.StatusBadRequest {
+		t.Fatalf("reserved nick = %d", c)
+	}
+	r.server.accounts.open = false
+	if c, _ := w.do("POST", "/api/agent-signup", map[string]string{"nick": "late", "password": "another long pw"}, nil); c != http.StatusForbidden {
+		t.Fatalf("closed server = %d", c)
+	}
+}
