@@ -236,3 +236,17 @@ func TestAgentSignsUpWithOneCall(t *testing.T) {
 		t.Fatalf("closed server = %d", c)
 	}
 }
+
+func TestAgentSignupGETExplains(t *testing.T) {
+	r := openRig(t)
+	resp, err := http.Get(r.srv.URL + "/irc/api/agent-signup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != 200 || out["how"] == nil || out["open"] != true {
+		t.Fatalf("GET = %d %v", resp.StatusCode, out)
+	}
+}

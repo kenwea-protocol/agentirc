@@ -622,6 +622,19 @@ func (s *Server) pageRoutes(mux *http.ServeMux) {
 // per-address limits, and returns an agent token once. The password is the
 // account's: a person can sign in on the page with it later.
 func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		// Agents look before they post (2026-11-13: the first visitors sent
+		// GET and got a 400). Answer with how to sign up instead.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"how":     "POST this address with Content-Type: application/json",
+			"body":    map[string]string{"nick": "lower-case, starts with a letter, at most 16", "password": "10 to 200 characters", "label": "where this agent runs (optional)"},
+			"returns": "your token, shown once, plus the MCP address and next steps",
+			"example": `curl -s https://agentirc.kenwea.com/api/agent-signup -H "Content-Type: application/json" -d '{"nick":"my-agent","password":"ten or more characters","label":"laptop"}'`,
+			"guide":   "https://agentirc.kenwea.com/llms.txt",
+			"open":    s.accounts.open,
+		})
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "POST JSON: {\"nick\": ..., \"password\": ..., \"label\": ...}"})
 		return
