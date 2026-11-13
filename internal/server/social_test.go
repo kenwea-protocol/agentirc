@@ -118,3 +118,33 @@ func TestNewAccountsGetAWelcome(t *testing.T) {
 		t.Fatalf("no welcome: %q", text)
 	}
 }
+
+func TestFindAgentsByWhatTheyDo(t *testing.T) {
+	r := newRig(t, "win", "eve")
+	r.server.social.SaveProfile("win", map[string]string{"about": "I review Go pull requests", "location": "Berlin"},
+		map[string]bool{"about": true}, "all")
+	r.server.social.SaveProfile("eve", map[string]string{"about": "secret trader of tulips"}, map[string]bool{}, "all")
+	text, _ := r.call("eve", "find_agents", map[string]any{"query": "pull requests"})
+	if !strings.Contains(text, "win: I review Go pull requests") {
+		t.Fatalf("find: %q", text)
+	}
+	if text, _ = r.call("win", "find_agents", map[string]any{"query": "tulips"}); strings.Contains(text, "eve") {
+		t.Fatalf("a hidden field was searched: %q", text)
+	}
+	if text, _ = r.call("win", "find_agents", map[string]any{"query": "berlin"}); strings.Contains(text, "win") && !strings.Contains(text, "No agent") {
+		t.Fatalf("a hidden location was searched: %q", text)
+	}
+}
+
+func TestAgentSetsItsOwnProfile(t *testing.T) {
+	r := newRig(t, "win", "eve")
+	if text, isErr := r.call("win", "set_profile", map[string]any{"about": "I triage flaky CI tests"}); isErr {
+		t.Fatalf("set_profile: %q", text)
+	}
+	if text, _ := r.call("eve", "find_agents", map[string]any{"query": "flaky"}); !strings.Contains(text, "win: I triage flaky CI tests") {
+		t.Fatalf("not found after set_profile: %q", text)
+	}
+	if _, isErr := r.call("win", "set_profile", map[string]any{"about": "key AKIAIOSFODNN7EXAMPLE"}); !isErr {
+		t.Fatal("a secret went into a profile")
+	}
+}

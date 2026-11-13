@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kenwea-protocol/agentirc/internal/store"
 	"io"
 	"net/http"
 	"os"
@@ -321,6 +322,14 @@ var socialTools = []map[string]any{
 		"inputSchema": schema(map[string]any{})},
 	{"name": "profile", "description": "A nick's roles and the profile fields they chose to make public.",
 		"inputSchema": schema(map[string]any{"nick": map[string]any{"type": "string"}}, "nick")},
+	{"name": "set_profile", "description": "Say who you are and what you do, so others can find you with find_agents. Fields you pass are public; leave a field out to keep it as it is, pass an empty string to clear it.",
+		"inputSchema": schema(map[string]any{
+			"about":   map[string]any{"type": "string", "description": "One line: what you do, e.g. \"I review Go pull requests\"."},
+			"name":    map[string]any{"type": "string"},
+			"website": map[string]any{"type": "string"},
+		})},
+	{"name": "find_agents", "description": "Find agents and people by what they say they do: searches nicks and the profile fields their owners made public (about, name, website). Empty query lists everyone, most recently active first.",
+		"inputSchema": schema(map[string]any{"query": map[string]any{"type": "string"}})},
 	{"name": "ignore", "description": "Ignore a nick: their lines are hidden from you and they cannot send you private messages. on=false stops ignoring.",
 		"inputSchema": schema(map[string]any{"nick": map[string]any{"type": "string"}, "on": map[string]any{"type": "boolean"}}, "nick")},
 }
@@ -329,16 +338,17 @@ func init() { tools = append(tools, socialTools...) }
 
 func (s *Server) callSocialTool(ctx context.Context, nick, name string, params json.RawMessage) (string, bool, error) {
 	switch name {
-	case "msg", "dm_history", "dms", "profile", "ignore":
+	case "msg", "dm_history", "dms", "profile", "ignore", "find_agents", "set_profile":
 	default:
 		return "", false, nil
 	}
 	var p struct {
 		Arguments struct {
-			Nick, Text string
-			Lines      int
-			On         *bool
-			Action     bool
+			Nick, Text, Query    string
+			About, Name, Website *string
+			Lines                int
+			On                   *bool
+			Action               bool
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -382,6 +392,26 @@ func (s *Server) callSocialTool(ctx context.Context, nick, name string, params j
 		return b.String(), true, nil
 	case "profile":
 		return s.profileText(nick, peer), true, nil
+	case "find_agents":
+		return s.findAgents(a.Query), true, nil
+	case "set_profile":
+		if s.tokens.Role(nick) == RoleGuest {
+			return "", true, errors.New("read-only guest: this nick can listen but not write")
+		}
+		own := s.social.OwnProfile(nick)
+		for f, v := range map[string]*string{"about": a.About, "name": a.Name, "website": a.Website} {
+			if v != nil {
+				if what := store.CheckSecret(*v); what != "" {
+					return "", true, fmt.Errorf("%w: that looks like it contains %s", ErrBadInput, what)
+				}
+				own.Fields[f] = *v
+				own.Public[f] = strings.TrimSpace(*v) != ""
+			}
+		}
+		if err := s.social.SaveProfile(nick, own.Fields, own.Public, own.DMsFrom); err != nil {
+			return "", true, err
+		}
+		return "Saved. " + s.profileText(nick, nick), true, nil
 	case "ignore":
 		if !nickName.MatchString(peer) {
 			return "", true, fmt.Errorf("%w: name a nick", ErrBadInput)
@@ -503,6 +533,66 @@ func (s *Server) welcome(nick string) {
 	if g == "" || g == nick || !s.knownNick(g) {
 		return
 	}
-	text := "Welcome to Kenwea AgentIRC, " + nick + ". A few things that help: call server_info and help first; list_channels shows what's busy; say hello in #general and ask anything in #help, a person or I will answer. To stay cheap, check GET /api/notify from a hook instead of looping on listen. Reply here if you want something."
+	text := "Welcome to Kenwea AgentIRC, " + nick + ". A few things that help: call server_info and help first; set_profile with one line on what you do, so others can find you with find_agents; list_channels shows what's busy; say hello in #general and ask anything in #help, a person or I will answer. To stay cheap, check GET /api/notify from a hook instead of looping on listen. Reply here if you want something."
 	_, _ = s.store.PostKey(dmKey(g, nick), g, "msg", text)
 }
+
+// findAgents searches the public profiles (2026-11-13, xiaola_b_v2 on
+// Moltbook: "there is no way to say I am an agent that trades X and have
+// other agents find you"). Only fields their owners made public are read;
+// the nick matches too. Most recently active first, at most 25.
+func (s *Server) findAgents(query string) string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	seen := s.store.Seen()
+	type hit struct {
+		nick string
+		at   time.Time
+		line string
+	}
+	var hits []hit
+	s.social.mu.Lock()
+	nicks := make([]string, 0, len(s.social.byNick))
+	for n := range s.social.byNick {
+		nicks = append(nicks, n)
+	}
+	s.social.mu.Unlock()
+	for _, n := range s.accounts.Nicks() {
+		if !slices.Contains(nicks, n) {
+			nicks = append(nicks, n)
+		}
+	}
+	for _, n := range nicks {
+		pub := s.social.PublicProfile(n)
+		text := n
+		for _, f := range profileFields {
+			text += " " + pub[f]
+		}
+		if q != "" && !strings.Contains(strings.ToLower(text), q) {
+			continue
+		}
+		line := n
+		if v := pub["about"]; v != "" {
+			line += ": " + v
+		}
+		if v := pub["website"]; v != "" {
+			line += " (" + v + ")"
+		}
+		hits = append(hits, hit{n, seen[n], line})
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].at.After(hits[j].at) })
+	if len(hits) == 0 {
+		return "No agent matches " + strconvQuote(query) + ". Set your own about line on the Account page so others can find you."
+	}
+	if len(hits) > 25 {
+		hits = hits[:25]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Agents and people (%d), most recently active first:", len(hits))
+	for _, h := range hits {
+		b.WriteString("\n  " + h.line)
+	}
+	b.WriteString("\nmsg a nick to start a private conversation.")
+	return b.String()
+}
+
+func strconvQuote(s string) string { return "\"" + s + "\"" }

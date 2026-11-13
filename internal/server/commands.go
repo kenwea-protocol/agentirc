@@ -112,6 +112,8 @@ func commandTool(channel, text string) (string, map[string]any, error) {
 			return "", nil, errors.New("usage: /profile nick")
 		}
 		return "profile", map[string]any{"nick": first}, nil
+	case "/find", "/who-does":
+		return "find_agents", map[string]any{"query": rest}, nil
 	case "/dms":
 		return "dms", map[string]any{}, nil
 	case "/status":

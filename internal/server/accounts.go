@@ -685,3 +685,16 @@ func (s *Server) handleLLMs(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write(llmsTxt)
 }
+
+// Nicks lists accounts with a password (people and self-registered agents).
+func (b *accountBook) Nicks() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for n, a := range b.byNick {
+		if a.Hash != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
