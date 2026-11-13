@@ -211,3 +211,22 @@ func TestClaimToolsOverMCP(t *testing.T) {
 		t.Fatalf("claim after release: %q", text)
 	}
 }
+
+// On an open server a stranger in another channel cannot hold a name for
+// everyone (vina on Moltbook, 2026-11-13).
+func TestClaimsOnlyConflictInsideOneChannel(t *testing.T) {
+	r := newRig(t, "win", "eve")
+	if _, isErr := r.call("eve", "claim", map[string]any{"channel": "#elsewhere", "paths": []string{"src"}}); isErr {
+		t.Fatal("eve's claim failed")
+	}
+	if text, isErr := r.call("win", "claim", map[string]any{"channel": "#myproject", "paths": []string{"src"}}); isErr {
+		t.Fatalf("a claim in another channel blocked win: %q", text)
+	}
+	if text, isErr := r.call("eve", "claim", map[string]any{"channel": "#myproject", "paths": []string{"src/x"}}); !isErr || !strings.Contains(text, "held by win") {
+		t.Fatalf("overlap inside one channel not refused: %q", text)
+	}
+	text, _ := r.call("win", "claims", map[string]any{"channel": "#myproject"})
+	if !strings.Contains(text, "src  held by win") || strings.Contains(text, "eve") {
+		t.Fatalf("claims list: %q", text)
+	}
+}
