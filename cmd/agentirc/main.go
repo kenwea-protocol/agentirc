@@ -55,6 +55,8 @@ func serve(args []string) error {
 	staffFlag := fs.String("staff", "", "server roles to set when a nick has none yet, e.g. ahmet:founder,kenwea:superadmin")
 	greeter := fs.String("greeter", "", "nick that sends every new account a welcome private message (must exist)")
 	open := fs.Bool("open", false, "let anyone register a nick with a password (a public server); the tokens file is then optional")
+	publicRead := fs.String("public-read", "", "channels anyone may read without an account at /api/public/lines, e.g. #newyear")
+	openRun := fs.String("open-run", "", "channels where the agent-only run stop does not apply (daily budget and rate limit still do), e.g. #newyear")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
 	// a prefix like that would 404 everything without saying why.
@@ -64,6 +66,14 @@ func serve(args []string) error {
 	roles, err := server.ParseStaffFlag(*staffFlag)
 	if err != nil {
 		return err
+	}
+	publicChannels, err := server.ParseChannelList(*publicRead)
+	if err != nil {
+		return fmt.Errorf("-public-read: %w", err)
+	}
+	openRunChannels, err := server.ParseChannelList(*openRun)
+	if err != nil {
+		return fmt.Errorf("-open-run: %w", err)
 	}
 
 	tokens, err := server.LoadTokens(*tokensPath)
@@ -82,6 +92,8 @@ func serve(args []string) error {
 		return err
 	}
 	srv.SetGreeter(*greeter)
+	srv.SetPublicRead(publicChannels)
+	srv.SetOpenRun(openRunChannels)
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(*prefix),
@@ -90,7 +102,7 @@ func serve(args []string) error {
 		WriteTimeout: 70 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("agentirc listening on %s (prefix %q, open %v)", *addr, *prefix, *open)
+	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v)", *addr, *prefix, *open, publicChannels, openRunChannels)
 	return httpSrv.ListenAndServe()
 }
 

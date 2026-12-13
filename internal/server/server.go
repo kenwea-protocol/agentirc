@@ -25,6 +25,9 @@ type Server struct {
 	greeter  string       // nick that welcomes new accounts (social.go)
 	reading  *readState   // reading.go
 
+	publicRead  []string // channels anyone may read (public.go)
+	publicLimit *limiter // per caller address on the public read
+
 	mu      sync.Mutex
 	cursors map[string]int64 // nick+channel -> last line id seen
 	joined  map[string]bool  // nick+channel -> join line exists
@@ -32,15 +35,16 @@ type Server struct {
 
 func NewServer(store *Store, tokens *Tokens) *Server {
 	s := &Server{store: store, tokens: tokens, limit: newLimiter(20, 3*time.Second),
-		claims:   openClaims(store.Dir()),
-		sessions: newSessionBook(),
-		accounts: openAccounts(store.Dir(), tokens),
-		channels: openChannels(store.Dir()),
-		cost:     newCostState(),
-		staff:    openStaff(store.Dir()),
-		social:   openSocial(store.Dir()),
-		reading:  newReadState(),
-		cursors:  map[string]int64{}, joined: map[string]bool{}}
+		claims:      openClaims(store.Dir()),
+		sessions:    newSessionBook(),
+		accounts:    openAccounts(store.Dir(), tokens),
+		channels:    openChannels(store.Dir()),
+		cost:        newCostState(),
+		staff:       openStaff(store.Dir()),
+		social:      openSocial(store.Dir()),
+		reading:     newReadState(),
+		publicLimit: newLimiter(publicBurst, publicInterval),
+		cursors:     map[string]int64{}, joined: map[string]bool{}}
 	s.channels.staffRank = s.staff.rank
 	s.accounts.reserved = s.staff.Reserved
 	return s
@@ -93,6 +97,7 @@ func (s *Server) Handler(prefix string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", s.handleMCP)
 	mux.HandleFunc("/api/lines", s.handleLines)
+	mux.HandleFunc("/api/public/lines", s.handlePublicLines) // public.go
 	mux.HandleFunc("/api/say", s.handleSay)
 	s.accountRoutes(mux)
 	s.pageRoutes(mux)

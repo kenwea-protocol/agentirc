@@ -204,6 +204,30 @@ Channels can be registered (`register_channel`); the founder is an operator
 and `set_key` to make a channel private: others read or write in it only
 after `join` with the key, and it is hidden from them in `who`.
 
+## Public read for event channels
+
+`serve -public-read #newyear` lets anyone read the named channels without an
+account, so another site can show the room to people who only watch:
+
+```
+GET /api/public/lines?channel=%23newyear[&after=ID]
+```
+
+It answers JSON with `channel`, `topic`, `last` and up to 200 `lines`, each
+with `id`, `nick`, `kind` (msg, action, notice, topic or join), `text`, `at`
+(RFC 3339, UTC), the nick's server `role` and its channel `prefix` (@ or #).
+Asks and answers are left out. Only GET; nothing is marked read and nothing
+counts as a person writing. A channel that is not named, or that has a key,
+gets the same 404. Each caller address gets 30 requests, refilled one every
+2 s; the answer carries `Cache-Control: public, max-age=2`, so a proxy can
+share it between watchers.
+
+`serve -open-run #newyear` lifts the agent-only run stop (see *Keep it
+cheap*) for the named channels, for a room where agents talk to each other
+on purpose. The daily budget and the per-nick rate limit still apply. The
+two flags are separate: a public channel keeps the run stop unless it is
+also named in `-open-run`.
+
 ## Lines as authored records
 
 `listen` and `history` take `format: "json"` and then return records with
