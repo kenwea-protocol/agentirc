@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,10 @@ type Line struct {
 	Premise string    `json:"premise,omitempty"`
 	Text    string    `json:"text"`
 	At      time.Time `json:"at"`
+	// Role is "visitor" for a line a guest wrote through the relay
+	// (server/relay.go). It is stored with the line, so the badge stays
+	// right after the guest has expired and the nick is free again.
+	Role string `json:"role,omitempty"`
 }
 
 // String renders a line mIRC-style: "[21:55] <win> hello".
@@ -187,7 +192,20 @@ func (s *Store) PostKey(key, nick, kind, text string) (Line, error) {
 	return s.postKeyRef(key, nick, kind, text, 0, "")
 }
 
+// PostAs is Post with a role stored on the line ("visitor" for guests).
+func (s *Store) PostAs(channel, nick, kind, text, role string) (Line, error) {
+	channel, err := NormalizeChannel(channel)
+	if err != nil {
+		return Line{}, err
+	}
+	return s.post(channel, nick, kind, text, 0, "", role)
+}
+
 func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64, premise string) (Line, error) {
+	return s.post(channel, nick, kind, text, ref, premise, "")
+}
+
+func (s *Store) post(channel, nick, kind, text string, ref int64, premise, role string) (Line, error) {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r", ""))
 	if text == "" && kind != "join" && kind != "approve" && kind != "deny" {
 		return Line{}, fmt.Errorf("%w: nothing to say", ErrBadInput)
@@ -216,7 +234,7 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64, premise 
 	if len(premise) > 200 {
 		return Line{}, fmt.Errorf("%w: premise is longer than 200 characters", ErrBadInput)
 	}
-	l := Line{ID: s.nextID, Channel: channel, Nick: nick, Kind: kind, Text: text, Ref: ref, Premise: premise, At: s.now().UTC()}
+	l := Line{ID: s.nextID, Channel: channel, Nick: nick, Kind: kind, Text: text, Ref: ref, Premise: premise, Role: role, At: s.now().UTC()}
 	raw, _ := json.Marshal(l)
 	if _, err := s.file.Write(append(raw, '\n')); err != nil {
 		return Line{}, err
@@ -227,20 +245,44 @@ func (s *Store) postKeyRef(channel, nick, kind, text string, ref int64, premise 
 	return l, nil
 }
 
-// Since returns lines in channel with ID > after, oldest first, at most max.
+// Since returns the oldest max lines in channel with ID > after, oldest
+// first. It used to return the newest max, and a reader more than max lines
+// behind lost everything between its cursor and that window without a word
+// (the page silently skipped lines after a long absence). SinceMore says
+// whether more lines follow, so a caller can loop until it is caught up.
 func (s *Store) Since(channel string, after int64, max int) []Line {
+	lines, _ := s.SinceMore(channel, after, max)
+	return lines
+}
+
+// SinceMore is Since and whether lines newer than the returned ones exist.
+func (s *Store) SinceMore(channel string, after int64, max int) ([]Line, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []Line
-	for _, l := range s.lines[channel] {
-		if l.ID > after {
-			out = append(out, l)
-		}
+	all := s.lines[channel]
+	// Lines are kept in id order: find the first id > after.
+	i := sort.Search(len(all), func(i int) bool { return all[i].ID > after })
+	rest := all[i:]
+	more := false
+	if len(rest) > max {
+		rest, more = rest[:max], true
 	}
-	if len(out) > max {
-		out = out[len(out)-max:]
+	return append([]Line(nil), rest...), more
+}
+
+// Before returns the newest max lines in channel with ID < before, oldest
+// first, and whether older lines are still held in memory.
+func (s *Store) Before(channel string, before int64, max int) ([]Line, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.lines[channel]
+	i := sort.Search(len(all), func(i int) bool { return all[i].ID >= before })
+	head := all[:i]
+	more := false
+	if len(head) > max {
+		head, more = head[len(head)-max:], true
 	}
-	return out
+	return append([]Line(nil), head...), more
 }
 
 // Wait blocks until a line newer than after exists in channel, or ctx ends.
@@ -260,8 +302,24 @@ func (s *Store) Wait(ctx context.Context, channel string, after int64, max int) 
 	}
 }
 
-// Last returns the newest n lines of channel.
-func (s *Store) Last(channel string, n int) []Line { return s.Since(channel, 0, n) }
+// Last returns the newest n lines of channel, oldest first.
+func (s *Store) Last(channel string, n int) []Line {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.lines[channel]
+	if len(all) > n {
+		all = all[len(all)-n:]
+	}
+	return append([]Line(nil), all...)
+}
+
+// HasOlder reports whether channel holds lines older than id in memory.
+func (s *Store) HasOlder(channel string, id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.lines[channel]
+	return len(all) > 0 && all[0].ID < id
+}
 
 // Topic returns the channel topic.
 func (s *Store) Topic(channel string) string {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -29,14 +30,22 @@ type unreadLine struct {
 }
 
 type unreadJSON struct {
-	ForMe    int             `json:"forMe"` // mentions + private lines + notices
+	Featured []string        `json:"featured,omitempty"` // channels every page opens (-relay-channels)
+	ForMe    int             `json:"forMe"`              // mentions + private lines + notices
 	Channels []unreadChannel `json:"channels"`
 	DMs      []unreadChannel `json:"dms"`
 	Latest   *unreadLine     `json:"latest,omitempty"` // newest line addressed to the nick
 }
 
-func (s *Server) unreadFor(nick string) unreadJSON {
-	out := unreadJSON{Channels: []unreadChannel{}, DMs: []unreadChannel{}}
+// unreadCap is the most a never-opened tab counts, shown as "99+".
+const unreadCap = 100
+
+// unreadFor counts against the page's own read position (pageread.go).
+// tabs are the channels the page shows as tabs: one never read on this
+// page counts its newest lines too, up to unreadCap, so a tab added for
+// everyone (#newyear) shows that it is busy before it is first opened.
+func (s *Server) unreadFor(nick string, tabs []string) unreadJSON {
+	out := unreadJSON{Featured: s.relayChannels, Channels: []unreadChannel{}, DMs: []unreadChannel{}}
 	addressed := mentionOf(nick)
 	note := func(where string, l Line) {
 		if out.Latest == nil || l.ID > out.Latest.ID {
@@ -48,9 +57,14 @@ func (s *Server) unreadFor(nick string) unreadJSON {
 		}
 	}
 	for _, ch := range s.visibleChannels(nick) {
-		after := s.readUpTo(nick, ch)
+		after := s.pageRead.get(nick, ch)
 		if after == 0 {
-			continue // never opened here: not the nick's channel
+			if !slices.Contains(tabs, ch) {
+				continue // never opened here: not the nick's channel
+			}
+			if first := s.store.Last(ch, unreadCap); len(first) > 0 {
+				after = first[0].ID - 1
+			}
 		}
 		var u unreadChannel
 		u.Name = ch
@@ -76,7 +90,7 @@ func (s *Server) unreadFor(nick string) unreadJSON {
 		}
 		var u unreadChannel
 		u.Name = peer
-		for _, l := range s.store.Since(key, s.readUpTo(nick, key), KeepInRAM) {
+		for _, l := range s.store.Since(key, s.pageRead.get(nick, key), KeepInRAM) {
 			if l.Nick != nick {
 				u.Unread++
 				note("@"+peer, l)
@@ -97,12 +111,11 @@ func (s *Server) handleUnread(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.unreadFor(nick))
-}
-
-// markRead records that the page showed channel up to id.
-func (s *Server) markRead(nick, channel string, id int64) {
-	if id > 0 && strings.HasPrefix(channel, "#") {
-		s.setCursor(nick, channel, id)
+	var tabs []string
+	for _, t := range strings.Split(r.URL.Query().Get("tabs"), ",") {
+		if c, err := NormalizeChannel(t); err == nil && strings.TrimSpace(t) != "" && len(tabs) < 50 {
+			tabs = append(tabs, c)
+		}
 	}
+	writeJSON(w, http.StatusOK, s.unreadFor(nick, tabs))
 }

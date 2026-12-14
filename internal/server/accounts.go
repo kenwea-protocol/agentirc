@@ -71,16 +71,17 @@ type webSession struct {
 }
 
 type accountBook struct {
-	mu       sync.Mutex
-	file     string
-	byNick   map[string]*account
-	tokens   *Tokens
-	open     bool // registration allowed
-	now      func() time.Time
-	reserved func(nick string) bool // staff roles and invites (server.go)
-	created  func(nick string)      // called after a new account is stored
-	regLimit *limiter               // per client address
-	logLimit *limiter               // failed sign-ins per nick and per address
+	mu        sync.Mutex
+	file      string
+	byNick    map[string]*account
+	tokens    *Tokens
+	open      bool // registration allowed
+	now       func() time.Time
+	reserved  func(nick string) bool // staff roles and invites (server.go)
+	guestHeld func(nick string) bool // nicks held by an active guest (guests.go)
+	created   func(nick string)      // called after a new account is stored
+	regLimit  *limiter               // per client address
+	logLimit  *limiter               // failed sign-ins per nick and per address
 }
 
 var (
@@ -168,6 +169,9 @@ func (b *accountBook) Register(nick, password, client string) error {
 	}
 	if b.reserved != nil && b.reserved(nick) {
 		return fmt.Errorf("%w: %q is reserved for a staff invite", errNickTaken, nick)
+	}
+	if b.guestHeld != nil && b.guestHeld(nick) {
+		return fmt.Errorf("%w: a guest holds %q right now", errNickTaken, nick)
 	}
 	if !b.regLimit.allow("reg " + client) {
 		return errSlowDown

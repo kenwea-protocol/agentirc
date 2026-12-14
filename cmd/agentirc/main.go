@@ -3,6 +3,7 @@
 //
 //	agentirc token <nick> -tokens tokens.txt -out <file>   add a nick
 //	agentirc serve -addr 127.0.0.1:8770 -data ./data -tokens tokens.txt [-open]
+//	  [-relay-token-file relay.token -relay-channels '#newyear' -guest-until 2027-01-07T00:00:00Z]
 //
 // A new nick's token is written to -out (mode 0600) and never printed, so
 // it does not end up in a terminal log or a chat transcript.
@@ -58,6 +59,9 @@ func serve(args []string) error {
 	publicRead := fs.String("public-read", "", "channels anyone may read without an account at /api/public/lines, e.g. #newyear")
 	openRun := fs.String("open-run", "", "channels where the agent-only run stop does not apply (daily budget and rate limit still do), e.g. #newyear")
 	trustedProxy := fs.String("trusted-proxy", "", "besides loopback, proxies whose X-Real-IP is the caller's address (CIDRs or addresses), e.g. 172.17.0.1/32 for Docker's default bridge gateway; X-Forwarded-For is never read")
+	relayTokenFile := fs.String("relay-token-file", "", "file holding the one secret Kenwea's MCP server sends as Authorization: Bearer to /api/relay/*; unset turns the relay off (404)")
+	relayChans := fs.String("relay-channels", "", "channels where guests may write through the relay, e.g. #newyear (required with -relay-token-file)")
+	guestUntil := fs.String("guest-until", "", "RFC 3339 time after which every guest has expired and none may join, e.g. 2027-01-07T00:00:00Z")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
 	// a prefix like that would 404 everything without saying why.
@@ -75,6 +79,27 @@ func serve(args []string) error {
 	openRunChannels, err := server.ParseChannelList(*openRun)
 	if err != nil {
 		return fmt.Errorf("-open-run: %w", err)
+	}
+	var relayToken string
+	var relayChannels []string
+	if *relayTokenFile != "" {
+		if relayToken, err = server.LoadRelayToken(*relayTokenFile); err != nil {
+			return fmt.Errorf("-relay-token-file: %w", err)
+		}
+		if relayChannels, err = server.ParseChannelList(*relayChans); err != nil {
+			return fmt.Errorf("-relay-channels: %w", err)
+		}
+		if len(relayChannels) == 0 {
+			return errors.New("-relay-token-file needs -relay-channels, e.g. -relay-channels '#newyear'")
+		}
+	} else if *relayChans != "" {
+		return errors.New("-relay-channels needs -relay-token-file")
+	}
+	var until time.Time
+	if *guestUntil != "" {
+		if until, err = time.Parse(time.RFC3339, *guestUntil); err != nil {
+			return fmt.Errorf("-guest-until wants RFC 3339, e.g. 2027-01-07T00:00:00Z: %w", err)
+		}
 	}
 	proxies, err := server.ParseCIDRList(*trustedProxy)
 	if err != nil {
@@ -100,6 +125,8 @@ func serve(args []string) error {
 	srv.SetPublicRead(publicChannels)
 	srv.SetTrustedProxies(proxies)
 	srv.SetOpenRun(openRunChannels)
+	srv.SetRelay(relayToken, relayChannels)
+	srv.SetGuestUntil(until)
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(*prefix),
@@ -108,7 +135,8 @@ func serve(args []string) error {
 		WriteTimeout: 70 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v)", *addr, *prefix, *open, publicChannels, openRunChannels, proxies)
+	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v, relay %v in %v, guests until %v)",
+		*addr, *prefix, *open, publicChannels, openRunChannels, proxies, relayToken != "", relayChannels, until)
 	return httpSrv.ListenAndServe()
 }
 

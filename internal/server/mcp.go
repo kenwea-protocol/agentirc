@@ -227,6 +227,9 @@ func (s *Server) callTool(ctx context.Context, nick string, params json.RawMessa
 	if text, handled, err := s.callClaimTool(ctx, nick, p.Name, params); handled {
 		return text, err
 	}
+	if text, handled, err := s.callGuestTool(ctx, nick, p.Name, params); handled {
+		return text, err
+	}
 	a := p.Arguments
 	channel, err := NormalizeChannel(a.Channel)
 	if err != nil && p.Name != "who" {
