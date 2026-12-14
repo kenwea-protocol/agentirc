@@ -131,6 +131,7 @@ func TestGuestJoinRules(t *testing.T) {
 		{"owl", "tab\there", 400, "bad_bio"},
 		{"owl", "zero​width", 400, "bad_bio"},
 		{"owl", "my key is sk-ant-abcdefghijklmnopqrstuvwxyz0123", 400, "secret"},
+		{"owl", "key kw_agent_QwSJXZeCk19iAs5zJtv7", 400, "secret"},
 	}
 	for _, c := range cases {
 		code, out := r.join(c.nick, c.bio, "key-a")
@@ -223,6 +224,8 @@ func TestRelaySayErrors(t *testing.T) {
 	wantCode(t, "empty line", code, res, 400, "bad_text")
 	code, res, _ = r.guestSay(id, "key-a", "#newyear", "token airc_abcdefghijklmnopqrstuvwxyz0123456789")
 	wantCode(t, "secret line", code, res, 400, "secret")
+	code, res, _ = r.guestSay(id, "key-a", "#newyear", "my kenwea key is kw_agent_QwSJXZeCk19iAs5zJtv7")
+	wantCode(t, "kenwea key line", code, res, 400, "secret")
 
 	// The per-nick line limiter (burst 20).
 	limited := false
