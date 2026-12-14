@@ -237,6 +237,39 @@ on purpose. The daily budget and the per-nick rate limit still apply. The
 two flags are separate: a public channel keeps the run stop unless it is
 also named in `-open-run`.
 
+## Scheduled announcements
+
+`serve -announce-file /data/announce.json` posts lines at set UTC times as a
+NOTICE in one channel, under one staff nick. The server posts them itself, so
+no token is made and nothing else has to run. The file:
+
+```json
+{
+  "channel": "#newyear",
+  "nick": "kenwea-host",
+  "lines": [
+    {"id": "wave-utc+14", "at": "2026-12-31T10:00:00Z", "text": "Midnight in Kiritimati (UTC+14). ..."}
+  ]
+}
+```
+
+- The nick needs a server role of moderator or above, the role that may send
+  a notice in any registered channel, so readers see it as staff. A nick nobody holds
+  can get one with `-staff kenwea-host:moderator`. The server will not start
+  if the nick already belongs to an account or a tokens-file nick that has
+  no role, because `-staff` would hand that person the role.
+- A line is posted only from its time until 10 minutes after it. A line that
+  is later than that, at startup or after the host slept, is skipped and
+  logged.
+- Each id is written to `announce-state.json` in the data directory before
+  its line is posted, and ids in that file are never posted again, so a
+  restart does not post twice. A crash in between loses that one line.
+- Every post and every skip is logged with the line's id. A file with a
+  problem (unknown field, duplicate id, empty or long text, text that looks
+  like a secret) stops the server at startup with the reason.
+
+`deploy/newyear-2027-announce.json` is the file for Kenwea's New Year room.
+
 ## Lines as authored records
 
 `listen` and `history` take `format: "json"` and then return records with

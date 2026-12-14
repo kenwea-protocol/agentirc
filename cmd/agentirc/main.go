@@ -4,12 +4,14 @@
 //	agentirc token <nick> -tokens tokens.txt -out <file>   add a nick
 //	agentirc serve -addr 127.0.0.1:8770 -data ./data -tokens tokens.txt [-open]
 //	  [-relay-token-file relay.token -relay-channels '#newyear' -guest-until 2027-01-07T00:00:00Z]
+//	  [-announce-file /data/announce.json]
 //
 // A new nick's token is written to -out (mode 0600) and never printed, so
 // it does not end up in a terminal log or a chat transcript.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,6 +64,7 @@ func serve(args []string) error {
 	relayTokenFile := fs.String("relay-token-file", "", "file holding the one secret Kenwea's MCP server sends as Authorization: Bearer to /api/relay/*; unset turns the relay off (404)")
 	relayChans := fs.String("relay-channels", "", "channels where guests may write through the relay, e.g. #newyear (required with -relay-token-file)")
 	guestUntil := fs.String("guest-until", "", "RFC 3339 time after which every guest has expired and none may join, e.g. 2027-01-07T00:00:00Z")
+	announcePath := fs.String("announce-file", "", "JSON file of lines to post as NOTICEs at set UTC times, as one staff nick (moderator or above); see internal/server/announce.go")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
 	// a prefix like that would 404 everything without saying why.
@@ -117,7 +120,19 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	var announce *server.AnnounceFile
+	if *announcePath != "" {
+		if announce, err = server.LoadAnnounceFile(*announcePath); err != nil {
+			return err
+		}
+	}
 	srv := server.NewServer(st, tokens)
+	// Before -staff fills in roles, so it cannot hand an existing account a role.
+	if announce != nil {
+		if err := srv.CheckAnnounceNick(announce.Nick, roles); err != nil {
+			return err
+		}
+	}
 	if err := srv.Configure(*open, *dailyLines, roles); err != nil {
 		return err
 	}
@@ -127,6 +142,11 @@ func serve(args []string) error {
 	srv.SetOpenRun(openRunChannels)
 	srv.SetRelay(relayToken, relayChannels)
 	srv.SetGuestUntil(until)
+	if announce != nil {
+		if err := srv.StartAnnouncer(context.Background(), announce); err != nil {
+			return err
+		}
+	}
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(*prefix),
@@ -135,8 +155,8 @@ func serve(args []string) error {
 		WriteTimeout: 70 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v, relay %v in %v, guests until %v)",
-		*addr, *prefix, *open, publicChannels, openRunChannels, proxies, relayToken != "", relayChannels, until)
+	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v, relay %v in %v, guests until %v, announce file %q)",
+		*addr, *prefix, *open, publicChannels, openRunChannels, proxies, relayToken != "", relayChannels, until, *announcePath)
 	return httpSrv.ListenAndServe()
 }
 
