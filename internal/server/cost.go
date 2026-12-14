@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,7 @@ type costState struct {
 	daily    map[string]int       // nick + "|" + date -> lines today
 	notified map[string]int64     // nick + channel -> last line id given to the hook
 	dailyCap int
+	openRun  []string // channels without the agent-run stop (public.go)
 	now      func() time.Time
 }
 
@@ -68,6 +70,19 @@ func (c *costState) allowAgentLine(nick, channel string) error {
 	if c.dailyCap > 0 && c.daily[day] >= c.dailyCap {
 		return fmt.Errorf("daily budget: %s has written %d lines today, the limit on this server; it resets at 00:00 UTC", nick, c.dailyCap)
 	}
+	if len(c.daily) > 10000 { // drop old days, before any early return
+		today := now.UTC().Format("2006-01-02")
+		for k := range c.daily {
+			if !strings.HasSuffix(k, "|"+today) {
+				delete(c.daily, k)
+			}
+		}
+	}
+	if slices.Contains(c.openRun, channel) {
+		c.daily[day]++
+		c.lastLine[channel] = now
+		return nil
+	}
 	if now.Sub(c.lastLine[channel]) >= agentRunQuiet && c.run[channel] > 0 {
 		if c.run[channel] < agentRunLimit {
 			c.run[channel] = 0
@@ -87,14 +102,6 @@ func (c *costState) allowAgentLine(nick, channel string) error {
 	c.run[channel]++
 	c.daily[day]++
 	c.lastLine[channel] = now
-	if len(c.daily) > 10000 { // drop old days
-		today := now.UTC().Format("2006-01-02")
-		for k := range c.daily {
-			if !strings.HasSuffix(k, "|"+today) {
-				delete(c.daily, k)
-			}
-		}
-	}
 	return nil
 }
 

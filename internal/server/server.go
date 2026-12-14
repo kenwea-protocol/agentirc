@@ -4,6 +4,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,15 +16,24 @@ type Server struct {
 	store    *Store
 	tokens   *Tokens
 	limit    *limiter
-	claims   *claimBook   // claims.go
-	sessions *sessionBook // sessions.go
-	accounts *accountBook // accounts.go
-	channels *channelBook // channels.go
-	cost     *costState   // cost.go
-	staff    *staffBook   // staff.go
-	social   *socialBook  // social.go
-	greeter  string       // nick that welcomes new accounts (social.go)
-	reading  *readState   // reading.go
+	claims   *claimBook    // claims.go
+	sessions *sessionBook  // sessions.go
+	accounts *accountBook  // accounts.go
+	channels *channelBook  // channels.go
+	cost     *costState    // cost.go
+	staff    *staffBook    // staff.go
+	social   *socialBook   // social.go
+	greeter  string        // nick that welcomes new accounts (social.go)
+	reading  *readState    // reading.go
+	guests   *guestBook    // guests.go
+	pageRead *pageReadBook // pageread.go
+
+	relayHash     []byte   // sha256 of the relay token; nil turns the relay off (relay.go)
+	relayChannels []string // channels relay lines may be written in
+
+	publicRead     []string     // channels anyone may read (public.go)
+	publicLimit    *limiter     // per caller address on the public read
+	trustedProxies []*net.IPNet // besides loopback, whose X-Real-IP is believed (accounts.go)
 
 	mu      sync.Mutex
 	cursors map[string]int64 // nick+channel -> last line id seen
@@ -32,17 +42,21 @@ type Server struct {
 
 func NewServer(store *Store, tokens *Tokens) *Server {
 	s := &Server{store: store, tokens: tokens, limit: newLimiter(20, 3*time.Second),
-		claims:   openClaims(store.Dir()),
-		sessions: newSessionBook(),
-		accounts: openAccounts(store.Dir(), tokens),
-		channels: openChannels(store.Dir()),
-		cost:     newCostState(),
-		staff:    openStaff(store.Dir()),
-		social:   openSocial(store.Dir()),
-		reading:  newReadState(),
-		cursors:  map[string]int64{}, joined: map[string]bool{}}
+		claims:      openClaims(store.Dir()),
+		sessions:    newSessionBook(),
+		accounts:    openAccounts(store.Dir(), tokens),
+		channels:    openChannels(store.Dir()),
+		cost:        newCostState(),
+		staff:       openStaff(store.Dir()),
+		social:      openSocial(store.Dir()),
+		reading:     newReadState(),
+		guests:      openGuests(store.Dir()),
+		pageRead:    openPageRead(store.Dir()),
+		publicLimit: newLimiter(publicBurst, publicInterval),
+		cursors:     map[string]int64{}, joined: map[string]bool{}}
 	s.channels.staffRank = s.staff.rank
 	s.accounts.reserved = s.staff.Reserved
+	s.accounts.guestHeld = s.guests.Active
 	return s
 }
 
@@ -93,6 +107,7 @@ func (s *Server) Handler(prefix string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", s.handleMCP)
 	mux.HandleFunc("/api/lines", s.handleLines)
+	mux.HandleFunc("/api/public/lines", s.handlePublicLines) // public.go
 	mux.HandleFunc("/api/say", s.handleSay)
 	s.accountRoutes(mux)
 	s.pageRoutes(mux)
@@ -105,6 +120,10 @@ func (s *Server) Handler(prefix string) http.Handler {
 	mux.HandleFunc("/api/dms", s.handleDMs)
 	mux.HandleFunc("/api/unread", s.handleUnread)
 	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/read", s.handleRead)              // pageread.go
+	mux.HandleFunc("/api/relay/guest", s.handleRelayGuest) // relay.go
+	mux.HandleFunc("/api/relay/say", s.handleRelaySay)
+	mux.HandleFunc("/api/relay/lines", s.handleRelayLines)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/", s.handlePage)
 	var h http.Handler = mux

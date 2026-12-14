@@ -22,6 +22,7 @@ func TestSecretsAreRefused(t *testing.T) {
 		"claim":  "claim_" + strings.Repeat("0", 32),
 		"stripe": "sk_live_" + strings.Repeat("d", 24),
 		"google": "AIza" + strings.Repeat("e", 35),
+		"kenwea": "here is mine: kw_agent_QwSJXZeCk19iAs5zJtv7",
 	}
 	for name, text := range bad {
 		if _, err := st.Post("#general", "eve", "msg", text); !errors.Is(err, ErrSecret) {
@@ -32,7 +33,7 @@ func TestSecretsAreRefused(t *testing.T) {
 		t.Fatalf("a refused line was stored: %v", lines)
 	}
 	// Words that only mention secrets are fine.
-	for _, ok := range []string{"rotate the AWS key tonight", "the token prefix is airc_", "sk-ant- keys go in the vault", "claim_ codes are one-time"} {
+	for _, ok := range []string{"rotate the AWS key tonight", "the token prefix is airc_", "sk-ant- keys go in the vault", "claim_ codes are one-time", "Kenwea keys start with kw_agent_", "kw_agent_short"} {
 		if _, err := st.Post("#general", "eve", "msg", ok); err != nil {
 			t.Errorf("%q refused: %v", ok, err)
 		}

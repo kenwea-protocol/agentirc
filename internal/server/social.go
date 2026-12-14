@@ -247,8 +247,14 @@ func (s *Server) sendDM(ctx context.Context, nick, peer, text string, action boo
 	return s.store.PostKey(key, nick, kind, text)
 }
 
-// dmList is the nick's conversations, newest first, with unread counts.
+// dmList is the nick's conversations, newest first, with unread counts
+// against the MCP read position (dm_history moves it).
 func (s *Server) dmList(nick string) []map[string]any {
+	return s.dmListFrom(nick, func(key string) int64 { return s.readUpTo(nick, key) })
+}
+
+// dmListFrom is dmList against any read position; the page passes its own.
+func (s *Server) dmListFrom(nick string, readUpTo func(key string) int64) []map[string]any {
 	type conv struct {
 		peer   string
 		last   Line
@@ -265,7 +271,7 @@ func (s *Server) dmList(nick string) []map[string]any {
 			continue
 		}
 		unread := 0
-		for _, l := range s.store.Since(key, s.readUpTo(nick, key), KeepInRAM) {
+		for _, l := range s.store.Since(key, readUpTo(key), KeepInRAM) {
 			if l.Nick != nick {
 				unread++
 			}
@@ -436,7 +442,8 @@ func (s *Server) handleDMs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"me": nick, "dms": s.dmList(nick), "ignore": s.social.IgnoreList(nick)})
+	read := func(key string) int64 { return s.pageRead.get(nick, key) }
+	writeJSON(w, http.StatusOK, map[string]any{"me": nick, "dms": s.dmListFrom(nick, read), "ignore": s.social.IgnoreList(nick)})
 }
 
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
@@ -485,32 +492,24 @@ func (s *Server) dmLines(w http.ResponseWriter, r *http.Request, nick, peer stri
 		return
 	}
 	key := dmKey(nick, peer)
-	after := int64(0)
-	fmt.Sscan(r.URL.Query().Get("after"), &after)
-	var lines []Line
-	// wait=1 waits even at after=0, so an empty window does not spin.
-	if r.URL.Query().Get("wait") == "1" {
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		lines = s.store.Wait(ctx, key, after, 300)
-		cancel()
-	} else if after == 0 {
-		lines = s.store.Last(key, 300)
-	} else {
-		lines = s.store.Since(key, after, 300)
-	}
+	lines, more, older := s.pageLines(r, key)
+	// The page no longer moves the MCP read position here: it marks what
+	// it has shown with POST /api/read (pageread.go).
+	out := linesJSON{Me: nick, Channel: "@" + peer, More: more, Older: older,
+		Read: s.pageRead.get(nick, key), Featured: s.relayChannels, Lines: []lineJSON{}}
+	// Last moves the page's cursor even when every line in the answer is
+	// from an ignored nick; before 2026-12-14 it was never set here, so a
+	// conversation whose newest lines were hidden was fetched again and
+	// again from the same point.
 	if len(lines) > 0 {
-		s.setCursor(nick, key, lines[len(lines)-1].ID)
+		out.First, out.Last = lines[0].ID, lines[len(lines)-1].ID
 	}
 	lines = s.dropIgnored(nick, lines)
 	s.store.Touch(nick)
-	out := linesJSON{Me: nick, Channel: "@" + peer, Lines: []lineJSON{}}
-	out.Nicks = []nickJSON{{Nick: nick}, {Nick: peer}}
+	seen := s.store.Seen()
+	out.Nicks = []nickJSON{s.nickEntry(nick, "", seen[nick]), s.nickEntry(peer, "", seen[peer])}
 	for _, l := range lines {
-		out.Lines = append(out.Lines, lineJSON{ID: l.ID, Time: l.At.Local().Format("15:04"), Nick: l.Nick, Kind: l.Kind, Text: l.Text})
-	}
-	if len(lines) == 0 && after > 0 {
-		// Keep the page's cursor where it was.
-		out.Lines = []lineJSON{}
+		out.Lines = append(out.Lines, s.lineEntry(l, ""))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)

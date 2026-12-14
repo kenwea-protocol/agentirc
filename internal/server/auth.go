@@ -178,6 +178,7 @@ type limiter struct {
 	left     map[string]float64
 	last     map[string]time.Time
 	now      func() time.Time
+	pruned   time.Time
 }
 
 func newLimiter(burst int, interval time.Duration) *limiter {
@@ -185,10 +186,33 @@ func newLimiter(burst int, interval time.Duration) *limiter {
 		left: map[string]float64{}, last: map[string]time.Time{}, now: time.Now}
 }
 
+// idle is how long a key takes to refill its whole burst. A key idle that
+// long is full again, so forgetting it changes no answer.
+func (l *limiter) idle() time.Duration {
+	return time.Duration(l.burst * float64(l.interval))
+}
+
+// prune drops keys idle longer than idle(), at most once per idle(), so a
+// limiter keyed by caller address does not grow with every address seen.
+func (l *limiter) prune(now time.Time) {
+	idle := l.idle()
+	if now.Sub(l.pruned) < idle {
+		return
+	}
+	l.pruned = now
+	for k, t := range l.last {
+		if now.Sub(t) > idle {
+			delete(l.last, k)
+			delete(l.left, k)
+		}
+	}
+}
+
 func (l *limiter) allow(nick string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.prune(now)
 	left, ok := l.left[nick]
 	if !ok {
 		left = l.burst

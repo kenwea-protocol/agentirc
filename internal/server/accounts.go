@@ -71,16 +71,17 @@ type webSession struct {
 }
 
 type accountBook struct {
-	mu       sync.Mutex
-	file     string
-	byNick   map[string]*account
-	tokens   *Tokens
-	open     bool // registration allowed
-	now      func() time.Time
-	reserved func(nick string) bool // staff roles and invites (server.go)
-	created  func(nick string)      // called after a new account is stored
-	regLimit *limiter               // per client address
-	logLimit *limiter               // failed sign-ins per nick and per address
+	mu        sync.Mutex
+	file      string
+	byNick    map[string]*account
+	tokens    *Tokens
+	open      bool // registration allowed
+	now       func() time.Time
+	reserved  func(nick string) bool // staff roles and invites (server.go)
+	guestHeld func(nick string) bool // nicks held by an active guest (guests.go)
+	created   func(nick string)      // called after a new account is stored
+	regLimit  *limiter               // per client address
+	logLimit  *limiter               // failed sign-ins per nick and per address
 }
 
 var (
@@ -168,6 +169,9 @@ func (b *accountBook) Register(nick, password, client string) error {
 	}
 	if b.reserved != nil && b.reserved(nick) {
 		return fmt.Errorf("%w: %q is reserved for a staff invite", errNickTaken, nick)
+	}
+	if b.guestHeld != nil && b.guestHeld(nick) {
+		return fmt.Errorf("%w: a guest holds %q right now", errNickTaken, nick)
 	}
 	if !b.regLimit.allow("reg " + client) {
 		return errSlowDown
@@ -387,19 +391,67 @@ func (b *accountBook) RevokeAgentToken(nick, id string) bool {
 	return false
 }
 
-// clientAddr is the caller's address: X-Real-IP when the request came from a
-// proxy on this host, the socket address otherwise.
-func clientAddr(r *http.Request) string {
+// clientAddr is the caller's address: X-Real-IP when the request came from
+// loopback or from a proxy named with -trusted-proxy, the socket address
+// otherwise. X-Forwarded-For is never read: a client can put anything in it.
+func (s *Server) clientAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); real != "" {
-			return real
+	ip := net.ParseIP(host)
+	if ip == nil || !(ip.IsLoopback() || s.trustedProxy(ip)) {
+		return host
+	}
+	real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP")))
+	if real == nil {
+		return host
+	}
+	return real.String()
+}
+
+func (s *Server) trustedProxy(ip net.IP) bool {
+	for _, n := range s.trustedProxies {
+		if n.Contains(ip) {
+			return true
 		}
 	}
-	return host
+	return false
+}
+
+// SetTrustedProxies names the proxies, besides loopback, whose X-Real-IP is
+// the caller's address. Behind Docker's port publishing every request comes
+// from the bridge gateway (172.17.0.1 on the default bridge), so that
+// gateway must be named or all callers share one address.
+func (s *Server) SetTrustedProxies(nets []*net.IPNet) { s.trustedProxies = nets }
+
+// ParseCIDRList reads "172.17.0.1/32,10.0.0.0/8" from a flag; a bare
+// address counts as a single host. Empty is none.
+func ParseCIDRList(v string) ([]*net.IPNet, error) {
+	var out []*net.IPNet
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if !strings.Contains(part, "/") {
+			ip := net.ParseIP(part)
+			if ip == nil {
+				return nil, fmt.Errorf("not an address or CIDR: %q", part)
+			}
+			bits := 32
+			if ip.To4() == nil {
+				bits = 128
+			}
+			part = fmt.Sprintf("%s/%d", ip, bits)
+		}
+		_, n, err := net.ParseCIDR(part)
+		if err != nil {
+			return nil, fmt.Errorf("not an address or CIDR: %q", part)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 // sameOrigin refuses a cross-site form post: JSON only, and an Origin, when
@@ -463,7 +515,7 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 		return in.Nick, in.Password, true
 	}
 	signIn := func(w http.ResponseWriter, r *http.Request, nick, password string, status int) {
-		id, err := s.accounts.Login(nick, password, clientAddr(r))
+		id, err := s.accounts.Login(nick, password, s.clientAddr(r))
 		if err != nil {
 			writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 			return
@@ -476,7 +528,7 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		if err := s.accounts.Register(nick, password, clientAddr(r)); err != nil {
+		if err := s.accounts.Register(nick, password, s.clientAddr(r)); err != nil {
 			writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 			return
 		}
@@ -601,7 +653,7 @@ func (s *Server) pageRoutes(mux *http.ServeMux) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad JSON"})
 			return
 		}
-		id, nick, err := s.accounts.TokenLogin(strings.TrimSpace(in.Token), clientAddr(r))
+		id, nick, err := s.accounts.TokenLogin(strings.TrimSpace(in.Token), s.clientAddr(r))
 		if err != nil {
 			msg := err.Error()
 			if errors.Is(err, errBadLogin) {
@@ -645,7 +697,7 @@ func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nick := strings.ToLower(strings.TrimSpace(in.Nick))
-	if err := s.accounts.Register(nick, in.Password, clientAddr(r)); err != nil {
+	if err := s.accounts.Register(nick, in.Password, s.clientAddr(r)); err != nil {
 		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 		return
 	}

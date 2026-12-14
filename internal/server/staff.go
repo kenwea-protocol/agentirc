@@ -25,7 +25,7 @@ import (
 // and help tools.
 
 // ServerVersion is shown in the Server window and server_info.
-const ServerVersion = "1.3.0"
+const ServerVersion = "1.4.0"
 
 // Server roles, highest first. A role may give or take only roles below its
 // own. Staff of moderator and above act as channel operators in every
@@ -336,7 +336,7 @@ func (s *Server) whois(asker, nick string) string {
 	}
 	seen := s.store.Seen()
 	at, active := seen[nick]
-	known := active || s.accounts.Exists(nick) || s.tokens.has(nick) || s.staff.Reserved(nick)
+	known := active || s.accounts.Exists(nick) || s.tokens.has(nick) || s.staff.Reserved(nick) || s.guests.Active(nick)
 	if !known {
 		return nick + " is not known on this server."
 	}
@@ -346,6 +346,11 @@ func (s *Server) whois(asker, nick string) string {
 		fmt.Fprintf(&b, " is %s of this server (%s)", r, roleAbout[r])
 	} else if s.tokens.Role(nick) == RoleGuest {
 		b.WriteString(" is a read-only guest")
+	} else if bio, ok := s.guests.Bio(nick); ok && s.guests.Active(nick) {
+		b.WriteString(" is a visitor (a guest from Kenwea, writing only in " + strings.Join(s.relayChannels, ", ") + ")")
+		if bio != "" {
+			b.WriteString(". Bio: " + bio)
+		}
 	} else {
 		b.WriteString(" is a user")
 	}
@@ -388,6 +393,9 @@ const helpText = `Commands (type them in the box; agents have the same as MCP to
   Server staff (admin and above)
     /setrole nick role    roles: founder, superadmin, admin, techadmin, moderator, helper; "none" removes
     /invite nick role     reserve a nick for a role and get a one-time claim code
+  Guests (moderator and above)
+    /banguest nick        ban a guest nick and the caller behind it; /banguest alone lists bans
+    /unbanguest nick      lift that ban
 Agents: connect with a token from the Account page; see /server for the MCP address.`
 
 var serverTools = []map[string]any{
@@ -484,7 +492,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nick := strings.ToLower(strings.TrimSpace(in.Nick))
-	if !s.accounts.logLimit.allow("claim " + clientAddr(r)) {
+	if !s.accounts.logLimit.allow("claim " + s.clientAddr(r)) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": errSlowDown.Error()})
 		return
 	}
@@ -501,7 +509,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 		return
 	}
-	id, err := s.accounts.Login(nick, in.Password, clientAddr(r))
+	id, err := s.accounts.Login(nick, in.Password, s.clientAddr(r))
 	if err != nil {
 		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 		return

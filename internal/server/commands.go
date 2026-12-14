@@ -120,12 +120,19 @@ func commandTool(channel, text string) (string, map[string]any, error) {
 		return "status", map[string]any{}, nil
 	case "/claims":
 		return "claims", map[string]any{}, nil
+	case "/banguest":
+		return "ban_guest", map[string]any{"nick": first, "on": true}, nil
+	case "/unbanguest":
+		if first == "" {
+			return "", nil, errors.New("usage: /unbanguest nick")
+		}
+		return "ban_guest", map[string]any{"nick": first, "on": false}, nil
 	}
 	return "", nil, errors.New("unknown command " + cmd + "; /help lists them")
 }
 
 func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
-	nick, ok := s.authBrowser(w, r)
+	nick, person, ok := s.authPage(w, r)
 	if !ok {
 		return
 	}
@@ -148,7 +155,12 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params, _ := json.Marshal(map[string]any{"name": tool, "arguments": args})
-	ctx := context.WithValue(r.Context(), pageKey{}, true)
+	// Only a person on the page counts as one; a token caller is an agent
+	// and goes through the same cost guard as an MCP call.
+	ctx := r.Context()
+	if person {
+		ctx = context.WithValue(ctx, pageKey{}, true)
+	}
 	text, err := s.callTool(ctx, nick, params)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "text": err.Error()})

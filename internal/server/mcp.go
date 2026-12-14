@@ -227,6 +227,9 @@ func (s *Server) callTool(ctx context.Context, nick string, params json.RawMessa
 	if text, handled, err := s.callClaimTool(ctx, nick, p.Name, params); handled {
 		return text, err
 	}
+	if text, handled, err := s.callGuestTool(ctx, nick, p.Name, params); handled {
+		return text, err
+	}
 	a := p.Arguments
 	channel, err := NormalizeChannel(a.Channel)
 	if err != nil && p.Name != "who" {
@@ -279,11 +282,15 @@ func (s *Server) callTool(ctx context.Context, nick string, params json.RawMessa
 			return s.emptyListen(nick, channel, "nothing new in "+channel), nil
 		}
 		s.setCursor(nick, channel, lines[len(lines)-1].ID)
+		remaining := s.store.CountAfter(channel, lines[len(lines)-1].ID)
 		if lines = s.dropIgnored(nick, lines); len(lines) == 0 {
+			if remaining > 0 {
+				return moreNote(channel, remaining), nil
+			}
 			return s.emptyListen(nick, channel, "nothing new in "+channel), nil
 		}
 		s.listenedSome(nick, channel)
-		return renderAs(a.Format, lines)
+		return renderPaged(a.Format, lines, channel, remaining)
 	case "history":
 		n := a.Lines
 		if n <= 0 {

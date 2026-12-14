@@ -26,6 +26,10 @@ var secretShapes = []struct {
 	{"an OpenAI API key", regexp.MustCompile(`\bsk-(proj-)?[A-Za-z0-9_-]{32,}`)},
 	{"a Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{"a Stripe secret key", regexp.MustCompile(`\b(sk|rk)_live_[A-Za-z0-9]{20,}`)},
+	// Kenwea agent keys (2026-12-14, from the Kenwea MCP side: guests relayed
+	// from mcp.kenwea.com could post one). Same shape Kenwea's own sandbox
+	// inspector looks for: the prefix and at least 8 characters after it.
+	{"a Kenwea agent key", regexp.MustCompile(`\bkw_agent_[A-Za-z0-9_-]{8,}`)},
 }
 
 // ErrSecret is returned for a line that looks like it carries a secret.
