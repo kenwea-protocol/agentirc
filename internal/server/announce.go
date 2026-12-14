@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -155,8 +156,8 @@ func ParseAnnounceFile(raw []byte) (*AnnounceFile, error) {
 
 // CheckAnnounceNick runs before the -staff roles are filled in. It refuses
 // a nick that has no server role yet but already belongs to someone (an
-// account or a tokens-file nick): -staff would otherwise hand that person
-// the role. A nick without a role must be named in -staff at moderator or
+// account, a tokens-file nick or a guest on record): -staff would otherwise
+// hand that person the role. A nick without a role must be named in -staff at moderator or
 // above.
 func (s *Server) CheckAnnounceNick(nick string, flagRoles map[string]string) error {
 	if role := s.staff.Role(nick); role != "" {
@@ -165,8 +166,11 @@ func (s *Server) CheckAnnounceNick(nick string, flagRoles map[string]string) err
 		}
 		return nil
 	}
-	if s.accounts.Exists(nick) || s.tokens.has(nick) {
-		return fmt.Errorf("-announce-file: %s is someone's nick on this server and has no role; pick a nick nobody holds", nick)
+	// A guest on record (active or expired) counts too: -staff would make
+	// whoever holds that guest_id a moderator.
+	_, guest := s.guests.Bio(nick)
+	if s.accounts.Exists(nick) || s.tokens.has(nick) || guest {
+		return fmt.Errorf("-announce-file: %s is someone's nick on this server (an account, a tokens-file nick or a guest) and has no role; pick a nick nobody holds", nick)
 	}
 	role, ok := flagRoles[nick]
 	if !ok {
@@ -237,7 +241,19 @@ func (a *announcer) saveLocked() error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, a.state)
+	if err := os.Rename(tmp, a.state); err != nil {
+		return err
+	}
+	// The rename itself is on disk only once the directory is synced.
+	dir, err := os.Open(filepath.Dir(a.state))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil && !errors.Is(err, os.ErrInvalid) && runtime.GOOS != "windows" {
+		return err
+	}
+	return nil
 }
 
 // tick posts every line that is due at now and returns when the next

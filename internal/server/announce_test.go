@@ -107,6 +107,13 @@ func TestAnnounceNickMustBeStaffAndNobodysAccount(t *testing.T) {
 			t.Errorf("%s with %v: err %v, want ok=%v", c.nick, c.roles, err, c.ok)
 		}
 	}
+	// A guest on record holds the nick: -staff would make that guest a moderator.
+	if _, _, e := r.server.guests.Join("kenwea-guest", "A guest.", "client-key-1", r.server.guestNickHeld); e != nil {
+		t.Fatal(e)
+	}
+	if err := r.server.CheckAnnounceNick("kenwea-guest", map[string]string{"kenwea-guest": "moderator"}); err == nil || !strings.Contains(err.Error(), "guest") {
+		t.Fatalf("a guest's nick was accepted: %v", err)
+	}
 	if err := r.server.StartAnnouncer(context.Background(), announceFile(t, Announcement{ID: "a", At: t0, Text: "x"})); err == nil {
 		t.Fatal("started as kenwea-host, which has no role")
 	}

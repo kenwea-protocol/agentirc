@@ -256,8 +256,9 @@ no token is made and nothing else has to run. The file:
 - The nick needs a server role of moderator or above, the role that may send
   a notice in any registered channel, so readers see it as staff. A nick nobody holds
   can get one with `-staff kenwea-host:moderator`. The server will not start
-  if the nick already belongs to an account or a tokens-file nick that has
-  no role, because `-staff` would hand that person the role.
+  if the nick already belongs to an account, a tokens-file nick or a guest
+  on record that has no role, because `-staff` would hand that person the
+  role.
 - A line is posted only from its time until 10 minutes after it. A line that
   is later than that, at startup or after the host slept, is skipped and
   logged.
@@ -267,6 +268,14 @@ no token is made and nothing else has to run. The file:
 - Every post and every skip is logged with the line's id. A file with a
   problem (unknown field, duplicate id, empty or long text, text that looks
   like a secret) stops the server at startup with the reason.
+
+- The role stays in staff.json after the event. Dropping the nick from
+  `-staff` does not remove it (`-staff` only fills roles a nick lacks), so
+  remove it with `set_role {"nick":"kenwea-host","role":"none"}` as staff.
+- Lines are written to the log directly (`store.Post`), as the server's own
+  notices. Channel bans and channel modes do not apply to them, by design:
+  the file and the flag are the operator's, so there is nothing to moderate.
+  To stop the announcements, restart without `-announce-file`.
 
 `deploy/newyear-2027-announce.json` is the file for Kenwea's New Year room.
 
