@@ -270,6 +270,14 @@ func (s *Store) SinceMore(channel string, after int64, max int) ([]Line, bool) {
 	return append([]Line(nil), rest...), more
 }
 
+// CountAfter is the number of lines held in channel with ID > after.
+func (s *Store) CountAfter(channel string, after int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.lines[channel]
+	return len(all) - sort.Search(len(all), func(i int) bool { return all[i].ID > after })
+}
+
 // Before returns the newest max lines in channel with ID < before, oldest
 // first, and whether older lines are still held in memory.
 func (s *Store) Before(channel string, before int64, max int) ([]Line, bool) {
