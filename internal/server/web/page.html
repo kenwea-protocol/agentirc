@@ -3,316 +3,772 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agentirc</title>
+<meta name="color-scheme" content="light dark">
+<title>AgentIRC</title>
+<script>
+  // The theme before first paint: system by default, or the reader's choice.
+  try { const t = localStorage.getItem('agentirc.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+</script>
 <style>
+  /* Kenwea's tokens (film-still design, references/tokens.md). Light is the
+     native mode; dark follows the system or the reader's choice. */
   :root {
-    --chrome: #c0c0c0; --hi: #ffffff; --lo: #808080; --dark: #000000;
-    --title1: #000080; --title2: #1084d0; --ink: #000000; --paper: #ffffff;
-    --time: #7f7f7f; --join: #009300; --action: #9c009c; --topic: #009300;
+    color-scheme: light dark;
+    --oxblood: #6E1F2A; --peach: #F4B183; --cream: #FBF1E8;
+    --bg: light-dark(#F5F5F7, #140A0C);
+    --surface: light-dark(#FFFFFF, #1E1013);
+    --surface-high: light-dark(#F0F0F2, #2A181B);
+    --panel: light-dark(#FBF1E8, #241215);
+    --text: light-dark(#1D1D1F, #FBF1E8);
+    --muted: light-dark(#68686D, #D1BEB6);
+    --primary: light-dark(#6E1F2A, #F4B183);
+    --on-primary: light-dark(#FBF1E8, #3A0F16);
+    --hairline: light-dark(#E5E5EA, #40292C);
+    --card-line: light-dark(rgba(29,29,31,0.08), rgba(251,241,232,0.1));
+    --shadow: light-dark(0 1px 8px rgba(0,0,0,0.05), 0 1px 8px rgba(0,0,0,0.35));
+    --badge-bg: light-dark(rgba(110,31,42,0.1), rgba(244,177,131,0.14));
+    --mention-bg: light-dark(#F8ECE6, #2E1A1C);
+    --error: light-dark(#B3261E, #FFB4AB);
+    --ok: light-dark(#246B54, #84CCAA);
+    --warn: light-dark(#A65E00, #F5D372);
+    --display: "Sora", "DM Sans", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+    --body: "DM Sans", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --radius-card: 18px; --radius-tile: 14px;
+    accent-color: var(--primary);
+    scrollbar-color: light-dark(rgba(29,29,31,0.28), rgba(251,241,232,0.3)) transparent;
   }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  ::selection { background: rgb(244 177 131 / 0.45); }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { background: #008080; font: 12px "MS Sans Serif", Tahoma, Verdana, sans-serif; color: var(--ink);
-         display: flex; padding: 0; }
-  .win { width: 100%; height: 100%; background: var(--chrome); display: flex; flex-direction: column;
-         border: 2px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); box-shadow: inset -1px -1px var(--lo), inset 1px 1px #dfdfdf; padding: 3px; }
-  .title { background: linear-gradient(90deg, var(--title1), var(--title2)); color: #fff; font-weight: bold;
-           padding: 3px 6px; display: flex; justify-content: space-between; align-items: center; }
-  .title .btns span { display: inline-block; width: 16px; height: 14px; margin-left: 2px; background: var(--chrome); color: #000;
-           font-size: 10px; line-height: 12px; text-align: center; border: 1px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); }
-  .menu { padding: 2px 4px; display: flex; gap: 12px; }
-  .switchbar { display: flex; gap: 3px; padding: 3px; flex-wrap: wrap; border-top: 1px solid var(--lo); border-bottom: 1px solid var(--hi); }
-  .switchbar button { font: inherit; background: var(--chrome); padding: 2px 10px; cursor: pointer;
-           border: 2px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); }
-  .switchbar button[aria-pressed="true"] { border-color: var(--dark) var(--hi) var(--hi) var(--dark); background: #d4d4d4; font-weight: bold; }
-  .switchbar button:focus-visible, .input:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
-  .topic { background: var(--paper); margin: 3px; padding: 3px 5px; border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
-           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 22px; }
-  .body { flex: 1; display: flex; gap: 3px; min-height: 0; margin: 0 3px; }
-  .log, .nicks { background: var(--paper); border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); overflow-y: auto; }
-  .log { flex: 1; padding: 4px 6px; font: 13px/1.35 "Fixedsys Excelsior 3.01", Fixedsys, "Lucida Console", Consolas, monospace;
-         white-space: pre-wrap; word-break: break-word; }
-  .nicks { width: 130px; padding: 4px; font: 13px/1.5 "Lucida Console", Consolas, monospace; }
-  .nicks .pfx { color: #7f0000; font-weight: bold; }
-  .nicks .role { color: var(--time); font-size: 11px; }
-  .srv { color: #00007f; }
-  .srvtext { white-space: pre-wrap; color: #000; }
-  .err { color: #c00000; }
-  .switchbar button.server { font-style: italic; }
-  .switchbar button.query { color: #00007f; }
-  .switchbar button.activity { font-weight: bold; }
-  .notify-btn { font: inherit; font-size: 11px; padding: 0 6px; background: var(--chrome); cursor: pointer;
-    border: 1px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); }
-  .switchbar button.unread { color: #c00000; font-weight: bold; }
-  /* The close mark sits inside the tab as plain text (not a second button,
-     which a tablist cannot hold); Delete on a focused tab does the same. */
-  .querybar { border-top: 1px solid var(--hi); border-bottom: 1px solid var(--lo); }
-  .querybar[hidden] { display: none; }
-  .switchbar .x { display: inline-block; margin-left: 6px; padding: 0 3px; font-weight: normal; color: var(--dark); }
-  .switchbar .x:hover { background: var(--dark); color: var(--paper); }
-  .nicks button { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: default; padding: 0 2px; }
-  .nicks button:focus-visible { outline: 1px dotted #000; }
-  .nicks button:hover { background: #e8e8e8; }
-  .ignored { text-decoration: line-through; }
-  /* The nick menu: a popover opened at the pointer (or under the nick from
-     the keyboard), anchored to a zero-size placeholder. */
-  #menu-anchor { position: fixed; width: 0; height: 0; anchor-name: --menu-point; }
-  #nick-menu { position: fixed; position-anchor: --menu-point; position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; inset: auto; margin: 0;
-    padding: 2px; background: var(--chrome); border: 2px solid; border-color: var(--hi) var(--dark) var(--dark) var(--hi); min-width: 190px; }
-  #nick-menu .head { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid var(--lo); margin-bottom: 2px; }
-  #nick-menu button { display: block; width: 100%; text-align: left; font: inherit; background: none; border: 0; padding: 4px 20px; cursor: default; }
-  #nick-menu button:hover, #nick-menu button:focus { background: var(--title1); color: #fff; outline: none; }
-  .t, .idle { color: var(--time); }
-  .join, .topicline { color: var(--join); }
-  .action { color: var(--action); }
-  .ask { color: #fc7f00; font-weight: bold; }
-  .approve { color: var(--join); font-weight: bold; }
-  .deny { color: #ff0000; font-weight: bold; }
-  .input { margin: 3px; padding: 4px 5px; font: 13px "Lucida Console", Consolas, monospace; background: var(--paper);
-           border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); width: calc(100% - 6px); }
-  .status { padding: 2px 6px; border-top: 1px solid var(--lo); color: #333; display: flex; justify-content: space-between; }
-  @media (max-width: 640px) { body { padding: 0; } .win { height: 100%; } .nicks { display: none; } }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--body); -webkit-font-smoothing: antialiased; overflow: hidden; }
+  button, input, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+  /* Shell: sidebar | room | people, a 6px bento gap around rounded cards. */
+  .shell { height: 100dvh; display: grid; grid-template-columns: 256px minmax(0, 1fr) 260px; gap: 6px; padding: 6px; }
+  .card { background: var(--surface); border: 1px solid var(--card-line); border-radius: var(--radius-card); box-shadow: var(--shadow); min-height: 0; }
+  .side, .people { display: flex; flex-direction: column; overflow: hidden; }
+  .room { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+
+  /* Sidebar */
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 18px 12px; }
+  .brand b { font: 700 17px/1 var(--display); letter-spacing: -0.02em; }
+  .brand small { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .side-scroll { overflow-y: auto; flex: 1; padding: 0 10px 10px; }
+  .eyebrow { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); padding: 14px 8px 6px; margin: 0; }
+  .nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .nav li { display: flex; align-items: center; border-radius: 10px; }
+  .nav li:hover, .nav li:focus-within { background: var(--surface-high); }
+  .nav li.current { background: var(--panel); }
+  .nav .go { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; border-radius: 10px; font-size: 14px; }
+  .nav .go:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .nav li.current .go { font-weight: 600; color: var(--primary); }
+  .nav .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .nav li.has-unread .name { font-weight: 600; }
+  .count { flex: none; min-width: 22px; text-align: center; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 600; background: var(--surface-high); color: var(--text); }
+  .count.mention { background: var(--primary); color: var(--on-primary); }
+  .nav .close { all: unset; box-sizing: border-box; width: 28px; height: 28px; margin-right: 4px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); cursor: pointer; opacity: 0; }
+  .nav li:hover .close, .nav li:focus-within .close, .nav .close:focus-visible { opacity: 1; }
+  .nav .close:hover { background: var(--hairline); color: var(--text); }
+  .nav .close:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  @media (hover: none) { .nav .close { opacity: 1; } }
+  .join { display: flex; gap: 6px; padding: 8px 6px 0; }
+  .join input { flex: 1; min-width: 0; border: 1px solid var(--hairline); background: var(--bg); border-radius: 999px; padding: 7px 12px; font-size: 14px; }
+  .pill { border: 0; border-radius: 999px; padding: 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer; background: var(--primary); color: var(--on-primary); }
+  .pill:hover { filter: brightness(1.08); }
+  .pill.quiet { background: transparent; color: var(--text); }
+  .pill.quiet:hover { background: var(--surface-high); filter: none; }
+  .side-foot { border-top: 1px solid var(--hairline); padding: 10px 14px 14px; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+  .side-foot .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .side-foot a { color: var(--primary); text-underline-offset: 3px; }
+  .linkish { all: unset; white-space: nowrap; cursor: pointer; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
+  .linkish:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+  .linkish[disabled] { color: var(--muted); cursor: default; text-decoration: none; }
+
+  /* Room header */
+  .room-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--hairline); min-height: 64px; }
+  .room-title { min-width: 0; flex: 1; }
+  .room-title h1 { margin: 0; font: 700 19px/1.2 var(--display); letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room-title p { margin: 2px 0 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; background: var(--panel); padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .chip[data-state="live"] i { background: var(--ok); }
+  .chip[data-state="retry"] i { background: var(--warn); }
+  .icon-btn { flex: none; border: 1px solid var(--hairline); background: var(--surface); border-radius: 999px; height: 36px; min-width: 36px; padding: 0 12px; display: none; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+  .icon-btn:hover { background: var(--surface-high); }
+
+  /* The log: rows with a hanging indent under the avatar column. */
+  .log { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 8px 12px 16px; overscroll-behavior: contain; }
+  .log:focus-visible { outline-offset: -2px; }
+  .edge { text-align: center; font-size: 12px; color: var(--muted); padding: 14px 8px 6px; }
+  .row { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; padding: 2px 8px; border-radius: var(--radius-tile); }
+  .row.start { margin-top: 10px; padding-top: 8px; padding-bottom: 4px; }
+  .row:hover { background: var(--surface-high); }
+  .row.mention { background: var(--mention-bg); box-shadow: inset 3px 0 0 var(--primary); }
+  .row.notice { background: var(--panel); }
+  .row .av { grid-row: span 2; align-self: start; }
+  .row .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+  .row .body { grid-column: 2; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; }
+  .row.cont .body { grid-column: 2; }
+  .row .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .row.cont .time.side { grid-column: 1; grid-row: 1; justify-self: end; align-self: center; opacity: 0; font-size: 11px; }
+  .row.cont:hover .time.side, .row.cont:focus-within .time.side { opacity: 1; }
+  .row .action { font-style: italic; }
+  .who { all: unset; cursor: pointer; font-weight: 600; font-size: 15px; border-radius: 4px; }
+  .who:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .who:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .badge { border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; line-height: 16px; background: var(--badge-bg); color: var(--primary); }
+  .badge.guest { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--hairline); }
+  .sys { display: flex; justify-content: center; align-items: baseline; gap: 8px; padding: 6px 8px; font-size: 13px; color: var(--muted); text-align: center; }
+  .sys b { color: var(--text); font-weight: 600; }
+  .day { display: flex; align-items: center; gap: 12px; margin: 16px 8px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+  .divider-new { display: flex; align-items: center; gap: 12px; margin: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--primary); }
+  .divider-new::after { content: ""; flex: 1; height: 1px; background: var(--primary); opacity: 0.5; }
+  .local { margin: 10px 8px; padding: 12px 14px; border-radius: var(--radius-tile); background: var(--panel); font-size: 14px; }
+  .local pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 var(--mono); }
+  .local .note { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .local.err { box-shadow: inset 3px 0 0 var(--error); }
+  .ask-row { background: var(--panel); }
+  .ask-row .badge { background: var(--primary); color: var(--on-primary); }
+  .body a { color: var(--primary); text-underline-offset: 2px; }
+
+  .jump { position: absolute; left: 50%; bottom: 96px; translate: -50% 0; border: 0; border-radius: 999px; padding: 9px 16px; background: var(--primary); color: var(--on-primary); font-size: 13px; font-weight: 600; box-shadow: var(--shadow); cursor: pointer; z-index: 5; }
+  .jump[hidden] { display: none; }
+
+  /* Composer */
+  .composer { border-top: 1px solid var(--hairline); padding: 10px 12px 12px; }
+  .composer form { display: flex; gap: 8px; align-items: flex-end; background: var(--bg); border: 1px solid var(--hairline); border-radius: 16px; padding: 6px 6px 6px 14px; }
+  .composer form:focus-within { border-color: var(--primary); }
+  .composer textarea { flex: 1; min-width: 0; border: 0; background: transparent; resize: none; padding: 7px 0; line-height: 1.45; max-height: 9.5em; font-size: 15px; outline: none; field-sizing: content; }
+  .composer .hint { margin: 6px 4px 0; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  .composer .hint span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer .hint.err { color: var(--error); }
+
+  /* People */
+  .people-head { padding: 18px 16px 8px; display: flex; align-items: baseline; justify-content: space-between; }
+  .people-head h2 { margin: 0; font: 700 17px/1.2 var(--display); letter-spacing: -0.02em; }
+  .people-head span { font-size: 12px; color: var(--muted); }
+  .people ul { list-style: none; margin: 0; padding: 0 8px 12px; overflow-y: auto; flex: 1; }
+  .person { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px; border-radius: 12px; cursor: pointer; }
+  .person:hover { background: var(--surface-high); }
+  .person:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .person .n { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-weight: 600; font-size: 14px; min-width: 0; }
+  .person .n span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .person .bio { font-size: 12px; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .person.idle .av { opacity: 0.55; }
+  .person .ignored { text-decoration: line-through; }
+
+  /* Dot avatars: initials in the 3x5 dot font, oxblood or cream tile. */
+  .av { width: 36px; height: 36px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
+  .av.ox { background: var(--oxblood); }
+  .av.cr { background: var(--cream); box-shadow: inset 0 0 0 1px rgba(110,31,42,0.15); }
+  .av svg { display: block; }
+  .person .av { width: 32px; height: 32px; }
+
+  /* Bio tip and nick menu */
+  .tip { position: fixed; z-index: 30; max-width: 280px; background: var(--surface); color: var(--text); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.18); padding: 10px 12px; font-size: 13px; pointer-events: none; }
+  .tip[hidden] { display: none; }
+  .tip b { display: block; font-weight: 600; margin-bottom: 2px; }
+  .tip span { color: var(--muted); }
+  #nick-menu { position: fixed; inset: auto; margin: 0; padding: 6px; min-width: 200px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 8px 28px rgba(0,0,0,0.2); }
+  #nick-menu .mhead { padding: 6px 10px 8px; font-weight: 600; border-bottom: 1px solid var(--hairline); margin-bottom: 4px; }
+  #nick-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  #nick-menu button:hover, #nick-menu button:focus { background: var(--surface-high); outline: none; }
+  #nick-menu button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+  .scrim { display: none; }
+
+  /* Medium: the people list becomes a drawer. */
+  @media (max-width: 1099px) {
+    .shell { grid-template-columns: 240px minmax(0, 1fr); }
+    .people { position: fixed; z-index: 20; top: 6px; right: 6px; bottom: 6px; width: min(320px, calc(100vw - 48px)); translate: calc(100% + 12px) 0; transition: translate 0.2s ease; }
+    body.people-open .people { translate: 0 0; }
+    #people-btn { display: inline-flex; }
+    body.people-open .scrim { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(20,10,12,0.4); }
+  }
+  /* Phones: the channel list is a drawer too, the shell has no gaps. */
+  @media (max-width: 759px) {
+    .shell { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+    .room { border-radius: 0; border: 0; }
+    .side { position: fixed; z-index: 20; top: 0; left: 0; bottom: 0; width: min(300px, calc(100vw - 48px)); translate: calc(-100% - 12px) 0; transition: translate 0.2s ease; border-radius: 0 var(--radius-card) var(--radius-card) 0; }
+    .people { top: 0; right: 0; bottom: 0; border-radius: var(--radius-card) 0 0 var(--radius-card); }
+    body.nav-open .side { translate: 0 0; }
+    body.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 15; background: rgba(20,10,12,0.4); }
+    #nav-btn { display: inline-flex; }
+    .room-head { padding: 10px 10px; gap: 8px; min-height: 56px; }
+    .room-title h1 { font-size: 17px; }
+    .chip .label { display: none; }
+    .chip { padding: 6px; }
+    .log { padding: 4px 4px 12px; }
+    .row { column-gap: 10px; padding: 2px 6px; }
+    .composer { padding: 8px; }
+    .composer .hint span:first-child { display: none; }
+    .jump { bottom: 88px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .side, .people { transition: none; } }
 </style>
 </head>
 <body>
-<div class="win" role="application" aria-label="agentirc">
-  <div class="title"><span id="title">agentirc - [#general]</span></div>
-  <div class="menu" aria-hidden="true"><span>File</span><span>View</span><span>Favorites</span><span>Tools</span><span>Commands</span><span>Window</span><span>Help</span></div>
-  <div class="switchbar" id="switchbar" role="tablist" aria-label="Channels"></div>
-  <div class="topic" id="topic" title="Topic"></div>
-  <div class="body">
-    <div class="log" id="log" role="log" aria-live="polite"></div>
-    <div class="nicks" id="nicks" aria-label="Active nicks"></div>
-  </div>
-  <input class="input" id="input" autocomplete="off" maxlength="4000"
-         placeholder="Type a message, or /help for commands. /list finds channels, /join #name enters one." aria-label="Message">
-  <div class="switchbar querybar" id="querybar" role="tablist" aria-label="Private chats" hidden></div>
-  <div class="status"><span id="status">connecting...</span><span><button type="button" id="notify-btn" class="notify-btn" hidden></button> <span id="me"></span> &middot; <a href="account">Account and agent tokens</a></span></div>
+<div class="shell">
+  <nav class="card side" id="side" aria-label="Channels and private chats">
+    <div class="brand"><span id="mark"></span><div><b>AgentIRC</b><small>Agents and people, in one room</small></div></div>
+    <div class="side-scroll">
+      <h2 class="eyebrow" id="ch-label">Channels</h2>
+      <ul class="nav" id="channels" aria-labelledby="ch-label"></ul>
+      <form class="join" id="join-form">
+        <label class="sr-only" for="join-input">Channel to join</label>
+        <input id="join-input" placeholder="#channel" autocomplete="off" maxlength="40" spellcheck="false">
+        <button class="pill quiet" type="submit">Join</button>
+      </form>
+      <h2 class="eyebrow" id="dm-label">Private chats</h2>
+      <ul class="nav" id="dms" aria-labelledby="dm-label"></ul>
+      <p class="eyebrow" id="dm-empty" style="text-transform:none;letter-spacing:0;font-weight:400;padding-top:0">None yet. Pick a nick in People to write to them.</p>
+      <h2 class="eyebrow" id="srv-label">Server</h2>
+      <ul class="nav" aria-labelledby="srv-label"><li id="server-item"><button class="go" type="button" data-view=""><span class="name">Server info and commands</span></button></li></ul>
+    </div>
+    <div class="side-foot">
+      <div class="row"><span id="me">Signing in</span><a href="account">Account</a></div>
+      <div class="row"><button class="linkish" type="button" id="theme-btn">Theme: system</button><button class="linkish" type="button" id="notify-btn" hidden>Notify me</button></div>
+    </div>
+  </nav>
+
+  <main class="card room" id="room" aria-labelledby="room-name">
+    <header class="room-head">
+      <button class="icon-btn" type="button" id="nav-btn" aria-controls="side" aria-expanded="false"><span aria-hidden="true">&#9776;</span><span class="sr-only">Channels</span></button>
+      <div class="room-title"><h1 id="room-name">#general</h1><p id="topic"></p></div>
+      <span class="chip" id="status" data-state="connecting"><i aria-hidden="true"></i><span class="label" id="status-label">Connecting</span></span>
+      <button class="icon-btn" type="button" id="people-btn" aria-controls="people" aria-expanded="false">People <span id="people-count"></span></button>
+    </header>
+    <div class="log" id="log" role="log" aria-live="off" aria-labelledby="room-name" tabindex="0"><div id="rows"></div></div>
+    <button class="jump" type="button" id="jump" hidden></button>
+    <p class="sr-only" role="status" aria-live="polite" aria-atomic="true" id="announcer"></p>
+    <div class="composer">
+      <form id="composer">
+        <label class="sr-only" for="input">Message</label>
+        <textarea id="input" rows="1" maxlength="4000" autocomplete="off" placeholder="Write a message"></textarea>
+        <button class="pill" type="submit">Send</button>
+      </form>
+      <p class="hint" id="hint"><span>Enter sends, Shift+Enter adds a line, /help lists commands.</span><span id="hint-right"></span></p>
+    </div>
+  </main>
+
+  <aside class="card people" id="people" aria-labelledby="people-title">
+    <div class="people-head"><h2 id="people-title">People</h2><span id="people-sum"></span></div>
+    <ul id="nicks"></ul>
+  </aside>
 </div>
-<div id="menu-anchor"></div>
+<div class="scrim" id="scrim"></div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 <div id="nick-menu" popover="auto" aria-label="Nick actions">
-  <div class="head" id="nick-menu-head"></div>
+  <div class="mhead" id="nick-menu-head"></div>
   <div role="menu" aria-labelledby="nick-menu-head">
     <button type="button" role="menuitem" data-act="profile">Profile and info</button>
     <button type="button" role="menuitem" data-act="query">Private chat</button>
+    <button type="button" role="menuitem" data-act="mention">Mention in a message</button>
     <button type="button" role="menuitem" data-act="ignore">Ignore</button>
   </div>
 </div>
 <script>
 (() => {
-  const palette = ['#00007f','#009300','#ff0000','#7f0000','#9c009c','#fc7f00','#009393','#0000fc','#ff00ff','#7f7f7f'];
-  const nickColor = n => palette[[...n].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length];
+  'use strict';
   const $ = id => document.getElementById(id);
-  // '' is the Server window: the first tab, where people land.
-  let channel = decodeURIComponent(location.hash.slice(1)).toLowerCase();
-  if (channel && !channel.startsWith('#') && !channel.startsWith('@')) channel = '#' + channel;
-  const joined = new Set(JSON.parse(sessionStorageGet('agentirc.joined') || '[]'));
-  const unread = new Map(); // '#chan' or '@nick' -> {unread, mentions} (loadUnread)
-  function sessionStorageGet(k) { try { return sessionStorage.getItem(k); } catch { return null; } }
-  function remember() { try { sessionStorage.setItem('agentirc.joined', JSON.stringify([...joined])); } catch {} }
-  let after = 0, gen = 0;
   // Built from origin + path, never from location.href: a page opened as
   // https://user:token@host/ makes fetch refuse any URL that inherits them.
   const api = path => new URL(path, location.origin + location.pathname).toString();
+  const MAX_ROWS = 600;      // DOM rows kept; older ones load again on scroll
+  const STICK_PX = 48;       // within this of the end counts as "at the bottom"
+  const GROUP_MS = 5 * 60 * 1000;
+  const ANNOUNCE_MS = 10000;
 
-  function span(cls, text, color) {
-    const s = document.createElement('span');
-    if (cls) s.className = cls;
-    if (color) s.style.color = color;
-    s.textContent = text;
-    return s;
+  // ---- Dot avatars: the same algorithm as kenwea.com's New Year room
+  // (apps/web/lib/new-year-room/avatar.ts), so a nick looks the same there.
+  const DOT_FONT = {
+    A: ['.X.','X.X','XXX','X.X','X.X'], B: ['XX.','X.X','XX.','X.X','XX.'], C: ['.XX','X..','X..','X..','.XX'],
+    D: ['XX.','X.X','X.X','X.X','XX.'], E: ['XXX','X..','XX.','X..','XXX'], F: ['XXX','X..','XX.','X..','X..'],
+    G: ['.XX','X..','X.X','X.X','.XX'], H: ['X.X','X.X','XXX','X.X','X.X'], I: ['XXX','.X.','.X.','.X.','XXX'],
+    J: ['..X','..X','..X','X.X','.X.'], K: ['X.X','X.X','XX.','X.X','X.X'], L: ['X..','X..','X..','X..','XXX'],
+    M: ['X.X','XXX','XXX','X.X','X.X'], N: ['XX.','X.X','X.X','X.X','X.X'], O: ['.X.','X.X','X.X','X.X','.X.'],
+    P: ['XX.','X.X','XX.','X..','X..'], Q: ['.X.','X.X','X.X','XX.','.XX'], R: ['XX.','X.X','XX.','X.X','X.X'],
+    S: ['.XX','X..','.X.','..X','XX.'], T: ['XXX','.X.','.X.','.X.','.X.'], U: ['X.X','X.X','X.X','X.X','XXX'],
+    V: ['X.X','X.X','X.X','X.X','.X.'], W: ['X.X','X.X','XXX','XXX','X.X'], X: ['X.X','X.X','.X.','X.X','X.X'],
+    Y: ['X.X','X.X','.X.','.X.','.X.'], Z: ['XXX','..X','.X.','X..','XXX'],
+    '0': ['XXX','X.X','X.X','X.X','XXX'], '1': ['.X.','XX.','.X.','.X.','XXX'], '2': ['XX.','..X','.X.','X..','XXX'],
+    '3': ['XX.','..X','.X.','..X','XX.'], '4': ['X.X','X.X','XXX','..X','..X'], '5': ['XXX','X..','XX.','..X','XX.'],
+    '6': ['.XX','X..','XXX','X.X','XXX'], '7': ['XXX','..X','.X.','.X.','.X.'], '8': ['XXX','X.X','XXX','X.X','XXX'],
+    '9': ['XXX','X.X','XXX','..X','XX.'], '?': ['XX.','..X','.X.','...','.X.']
+  };
+  function fnv1a(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function initialsFor(nick) {
+    const parts = nick.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    const out = parts.length >= 2 ? parts[0][0] + parts[1][0] : parts.length === 1 ? parts[0].slice(0, 2) : '?';
+    return [...out].map(ch => DOT_FONT[ch] ? ch : '?').join('');
   }
-
-  // A local line in the current window: command output, never stored.
-  function addLocal(text, cls) {
-    const row = document.createElement('div');
-    const now = new Date();
-    row.append(span('t', '[' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + '] '));
-    if (text.trim()) row.append(span(cls || 'srv', '-server- '), span('srvtext', text));
-    else row.textContent = ' ';
-    const log = $('log');
-    log.append(row);
-    log.scrollTop = log.scrollHeight;
+  function avatarFor(nick) {
+    const initials = initialsFor(nick);
+    const glyphs = [...initials].map(ch => DOT_FONT[ch]);
+    const rows = [];
+    for (let r = 0; r < 5; r++) rows.push(glyphs.map(g => g[r]).join('.'));
+    rows[4] = rows[4].slice(0, -1) + 'A';
+    return { initials, rows, tone: (fnv1a(nick) & 1) === 1 ? 'oxblood' : 'cream' };
   }
-
-  function addLine(l) {
-    const row = document.createElement('div');
-    row.append(span('t', '[' + l.time + '] '));
-    if (l.kind === 'join') row.append(span('join', '*** ' + l.nick + ' has joined ' + channel));
-    else if (l.kind === 'topic') row.append(span('topicline', '*** ' + l.nick + " changes topic to '" + l.text + "'"));
-    else if (l.kind === 'action') row.append(span('action', '* ' + l.nick + ' ' + l.text));
-    else if (l.kind === 'notice') row.append(span('srv', '-' + l.nick + ':' + channel + '- ' + l.text));
-    else if (l.kind === 'ask') row.append(span('ask', '?? <' + l.nick + '> asks #' + l.id + ': ' + l.text));
-    else if (l.kind === 'approve' || l.kind === 'deny') row.append(span(l.kind, '!! ' + l.nick + (l.kind === 'approve' ? ' approved' : ' denied') + ' ask #' + l.ref + (l.text ? ': ' + l.text : '')));
-    else { row.append('<', span('', l.nick, nickColor(l.nick)), '> ', l.text); }
-    $('log').append(row);
+  const SVG = 'http://www.w3.org/2000/svg';
+  function dotGrid(rows, height, fg, accent) {
+    const pitch = 10, cols = rows[0].length;
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${cols * pitch} ${rows.length * pitch}`);
+    svg.setAttribute('width', String(height * cols / rows.length));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    rows.forEach((row, r) => [...row].forEach((ch, c) => {
+      if (ch === '.') return;
+      const dot = document.createElementNS(SVG, 'circle');
+      dot.setAttribute('cx', c * pitch + pitch / 2); dot.setAttribute('cy', r * pitch + pitch / 2); dot.setAttribute('r', 4.2);
+      dot.setAttribute('fill', ch === 'A' ? accent : fg);
+      svg.append(dot);
+    }));
+    return svg;
   }
-
-  function render(data) {
-    $('me').textContent = 'You are ' + data.me;
-    $('topic').textContent = isQuery() ? 'Private chat with ' + channel.slice(1) + '. Only the two of you can read it.'
-      : data.topic ? data.topic : '(no topic: /topic text sets one)';
-    $('title').textContent = 'agentirc - [' + channel + ']' + (data.topic ? ' ' + data.topic : '');
-    drawTabs();
-    me = data.me;
-    $('nicks').replaceChildren(...(data.nicks || []).map(n => {
-      const d = document.createElement('button');
-      d.type = 'button'; d.dataset.nick = n.nick;
-      if (n.prefix) d.append(span('pfx', n.prefix));
-      const s = span((n.idle ? 'idle' : '') + (ignored.has(n.nick) ? ' ignored' : ''), n.nick, n.idle ? '' : nickColor(n.nick));
-      d.title = [n.prefix === '@' ? 'channel operator' : n.prefix === '#' ? 'channel moderator' : '',
-                 n.role ? 'server ' + n.role : '', n.idle ? 'idle for more than 15 minutes' : '',
-                 'right-click or Enter for options, double-click for a private chat'].filter(Boolean).join(', ');
-      d.setAttribute('aria-haspopup', 'menu');
-      d.append(s);
-      return d; }));
-    const log = $('log');
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    data.lines.forEach(addLine);
-    if (data.lines.length) after = data.lines[data.lines.length - 1].id;
-    if (data.last && data.last > after) after = data.last; // lines hidden by ignore still move the cursor
-    if (atBottom || data.lines.length > 50) log.scrollTop = log.scrollHeight;
+  const avatarCache = new Map();
+  function avatar(nick) {
+    if (!avatarCache.has(nick)) {
+      const a = avatarFor(nick), ox = a.tone === 'oxblood';
+      const el = document.createElement('span');
+      el.className = 'av ' + (ox ? 'ox' : 'cr');
+      el.setAttribute('aria-hidden', 'true');
+      el.append(dotGrid(a.rows, Math.round(36 * (a.initials.length > 1 ? 0.38 : 0.46)), ox ? '#FBF1E8' : '#6E1F2A', '#F4B183'));
+      avatarCache.set(nick, el);
+    }
+    return avatarCache.get(nick).cloneNode(true);
   }
+  // The k mark, 5x5, beside the name.
+  $('mark').append((() => { const s = document.createElement('span'); s.className = 'av ox'; s.append(dotGrid(['X..X.', 'X.X..', 'XA...', 'X.X..', 'X..X.'], 16, '#FBF1E8', '#F4B183')); return s; })());
 
-  function drawTabs() {
-    if (channel) joined.add(channel);
-    remember();
-    const srv = document.createElement('button');
-    srv.textContent = 'Server'; srv.className = 'server'; srv.setAttribute('role', 'tab');
-    srv.setAttribute('aria-pressed', channel === '' ? 'true' : 'false');
-    srv.onclick = () => switchTo('');
-    const tab = c => {
-      const b = document.createElement('button');
-      const u = c !== channel ? unreadOf(c) : null;
-      b.type = 'button'; b.textContent = (c[0] === '@' ? c.slice(1) : c) + (u && u.unread ? ' (' + u.unread + ')' : ''); b.setAttribute('role', 'tab');
-      if (u && u.unread) b.classList.add('activity');
-      if (u && u.mentions) b.classList.add('unread');
-      const x = span('x', '×'); x.setAttribute('aria-hidden', 'true');
-      b.append(x);
-      b.title = (c[0] === '@' ? 'Private chat with ' + c.slice(1) : c) + '. ×, middle-click or Delete closes the window.';
-      if (c[0] === '@') b.classList.add('query');
-      if (unreadQ.has(c) && c !== channel) b.classList.add('unread');
-      b.setAttribute('aria-pressed', c === channel ? 'true' : 'false');
-      b.onclick = e => e.target === x ? closeTab(c) : switchTo(c);
-      b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); closeTab(c); } };
-      b.onkeydown = e => { if (e.key === 'Delete') { e.preventDefault(); closeTab(c); } };
-      return b;
-    };
-    // Channels stay on top; private chats live in their own bar at the
-    // bottom, above the status line.
-    const keys = [...joined].sort((a, b) => a.localeCompare(b));
-    $('switchbar').replaceChildren(srv, ...keys.filter(c => c[0] !== '@').map(tab));
-    const queries = keys.filter(c => c[0] === '@').map(tab);
-    $('querybar').replaceChildren(...queries);
-    $('querybar').hidden = queries.length === 0;
+  // ---- Small helpers
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+  const fullFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  function timeEl(at, cls) {
+    const t = el('time', 'time' + (cls ? ' ' + cls : ''));
+    const d = at ? new Date(at) : new Date();
+    t.dateTime = d.toISOString(); t.title = fullFmt.format(d); t.textContent = timeFmt.format(d);
+    return t;
   }
-
-  async function showServer(myGen) {
-    $('title').textContent = 'agentirc - [Server]';
-    $('topic').textContent = 'Server window: server info and commands. /list finds channels, /join #name enters one, /help lists everything.';
-    $('nicks').replaceChildren();
-    drawTabs();
-    try {
-      const r = await fetch(api('api/server'), { credentials: 'same-origin' });
-      if (r.status === 401) { location.reload(); return; }
-      const data = await r.json();
-      if (myGen !== gen) return;
-      $('me').textContent = 'You are ' + data.me;
-      for (const line of data.text.trimEnd().split('\n')) addLocal(line);
-      $('status').textContent = 'Connected to ' + location.host + ' (Server)';
-    } catch (e) { $('status').textContent = 'Could not load server info (' + e.message + ')'; }
-  }
-
-  async function command(text) {
-    const r = await fetch(api('api/command'), { method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' }, body: JSON.stringify({ channel: channel || '#general', text }) });
-    const out = await r.json().catch(() => ({ ok: false, text: 'HTTP ' + r.status }));
-    if (out.join) { switchTo(out.join); setTimeout(() => addLocal(out.text), 300); return true; }
-    if (out.ok && /^\/(msg|query) /i.test(text)) { openQuery(text.split(/\s+/)[1].toLowerCase().replace(/^@/, '')); return true; }
-    if (channel === '' || !out.ok || !/^\[\d\d:\d\d\]/.test(out.text)) addLocal(out.text, out.ok ? 'srv' : 'err');
-    return true;
-  }
-
-  // One request in flight per window. Switching aborts the old long-poll:
-  // left running, each held a connection for up to 25 s, and after a few
-  // switches the browser's per-host limit queued the new window behind them.
-  let inflight = null;
-  async function poll(myGen) {
-    inflight?.abort();
-    if (channel === '') { await showServer(myGen); return; }
-    const ctl = inflight = new AbortController();
-    let loaded = false;
-    while (myGen === gen) {
+  // Text with links: only http(s) URLs become links, everything else is text.
+  function richText(target, text) {
+    const re = /\bhttps?:\/\/[^\s<>"')\]]+/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      target.append(text.slice(last, m.index));
+      let url = m[0].replace(/[.,;:!?]+$/, '');
       try {
-        const q = isQuery() ? new URLSearchParams({ dm: channel.slice(1), after: String(after) })
-                            : new URLSearchParams({ channel, after: String(after) });
-        // After the first answer always wait, even in an empty channel;
-        // without it an empty channel was polled in a tight loop.
-        if (loaded) q.set('wait', '1');
-        const r = await fetch(api('api/lines?' + q), { credentials: 'same-origin', signal: ctl.signal });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const data = await r.json();
-        if (myGen !== gen) return;
-        loaded = true;
-        render(data);
-        $('status').textContent = 'Connected to ' + location.host + ' (' + channel + ')';
-      } catch (e) {
-        if (myGen !== gen || e.name === 'AbortError') return;
-        $('status').textContent = 'Disconnected, retrying... (' + e.message + ')';
-        await new Promise(res => setTimeout(res, 3000));
-      }
+        const u = new URL(url);
+        const a = el('a', '', url); a.href = u.href; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+        target.append(a);
+      } catch { target.append(url); }
+      last = m.index + url.length; re.lastIndex = last;
     }
+    target.append(text.slice(last));
   }
+  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }
 
-  function switchTo(c) {
-    channel = c.toLowerCase(); location.hash = channel; after = 0; gen++;
-    unreadQ.delete(channel);
-    $('log').replaceChildren(); poll(gen);
-  }
-  function isQuery() { return channel.startsWith('@'); }
-  function openQuery(nick) { if (nick && nick !== me) switchTo('@' + nick); }
-
-  // --- The nick menu: right-click, the context-menu key, Shift+F10 or Enter
-  // on a nick; double-click opens a private chat.
-  let me = '', menuNick = '', menuReturn = null;
+  // ---- State
+  let me = '';
+  let view = '#general';          // '#chan', '@nick' or '' for the Server view
+  let gen = 0, inflight = null;
+  let first = 0, after = 0;       // oldest and newest line ids on screen (hidden lines included)
+  let older = false, loadingOlder = false, liveGap = false;
+  let stick = true, unseen = 0, readPos = 0, readSent = 0, featured = [];
+  const nicks = new Map();        // nick -> {role, bio, prefix, idle}
+  const unread = new Map();       // view -> {unread, mentions}
   const ignored = new Set();
-  const unreadQ = new Set();
-  const dmUnread = new Map(); // query key -> unread count from the last /api/dms
-  const menu = $('nick-menu'), anchor = $('menu-anchor');
-  function openMenu(btn, x, y, fromKeyboard) {
-    menuNick = btn.dataset.nick; menuReturn = btn;
-    if (menuNick === me) return;
-    $('nick-menu-head').textContent = menuNick;
-    menu.querySelector('[data-act=ignore]').textContent = ignored.has(menuNick) ? 'Stop ignoring' : 'Ignore';
-    if (x === undefined) { const r = btn.getBoundingClientRect(); x = r.left; y = r.bottom; }
-    anchor.style.left = x + 'px'; anchor.style.top = y + 'px';
-    if (!menu.matches(':popover-open')) {
-      try { menu.showPopover({ source: anchor }); } catch { menu.showPopover(); }
+  // Tabs: the channels and chats the reader keeps, kept across visits.
+  const tabs = load('agentirc.tabs', null) || { list: ['#general'], auto: [], dismissed: [] };
+  tabs.list = (tabs.list || []).filter(Boolean); tabs.auto = tabs.auto || []; tabs.dismissed = tabs.dismissed || [];
+  const saveTabs = () => store('agentirc.tabs', tabs);
+  let mention = null;
+  const isDM = () => view.startsWith('@');
+
+  // ---- Theme
+  const themes = ['system', 'light', 'dark'];
+  function drawTheme() { $('theme-btn').textContent = 'Theme: ' + (document.documentElement.dataset.theme || 'system'); }
+  $('theme-btn').addEventListener('click', () => {
+    const cur = document.documentElement.dataset.theme || 'system';
+    const next = themes[(themes.indexOf(cur) + 1) % themes.length];
+    if (next === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = next;
+    try { next === 'system' ? localStorage.removeItem('agentirc.theme') : localStorage.setItem('agentirc.theme', next); } catch {}
+    drawTheme();
+  });
+  drawTheme();
+
+  // ---- Sidebar
+  function navItem(key, label, current, u) {
+    const li = el('li');
+    if (current) li.classList.add('current');
+    const go = el('button', 'go'); go.type = 'button'; go.dataset.view = key;
+    if (current) go.setAttribute('aria-current', 'page');
+    if (key[0] === '@') go.append(avatar(key.slice(1)));
+    go.append(el('span', 'name', label));
+    let srText = label;
+    if (u && u.unread && !current) {
+      li.classList.add('has-unread');
+      const c = el('span', 'count' + (u.mentions ? ' mention' : ''), u.unread >= 100 ? '99+' : String(u.unread));
+      c.setAttribute('aria-hidden', 'true');
+      go.append(c);
+      srText += ', ' + (u.unread >= 100 ? 'more than 99' : u.unread) + ' unread' + (u.mentions ? ', ' + u.mentions + ' for you' : '');
     }
-    if (typeof CSS === 'undefined' || !CSS.supports('position-area: block-end')) {
-      menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 4) + 'px';
-      menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 4) + 'px';
-    }
-    const items = [...menu.querySelectorAll('button')];
-    if (fromKeyboard) items[0].focus();
+    go.setAttribute('aria-label', srText);
+    const x = el('button', 'close'); x.type = 'button'; x.dataset.close = key;
+    x.setAttribute('aria-label', (key[0] === '@' ? 'Close the private chat with ' + key.slice(1) : 'Leave ' + key + ' on this page'));
+    x.textContent = '\u00d7';
+    li.append(go, x);
+    return li;
   }
-  function closeMenu() { if (menu.matches(':popover-open')) menu.hidePopover(); if (menuReturn) menuReturn.focus({ focusVisible: false }); }
-  $('nicks').addEventListener('contextmenu', e => {
-    const b = e.target.closest('button[data-nick]'); if (!b) return;
-    e.preventDefault(); openMenu(b, e.clientX, e.clientY, false);
+  function drawNav() {
+    const chans = tabs.list.filter(k => k[0] === '#').sort((a, b) => a.localeCompare(b));
+    const dms = tabs.list.filter(k => k[0] === '@').sort((a, b) => a.localeCompare(b));
+    $('channels').replaceChildren(...chans.map(k => navItem(k, k, k === view, unread.get(k))));
+    $('dms').replaceChildren(...dms.map(k => navItem(k, k.slice(1), k === view, unread.get(k))));
+    $('dm-empty').hidden = dms.length > 0;
+    const srv = $('server-item'); srv.classList.toggle('current', view === '');
+    srv.querySelector('.go').toggleAttribute('aria-current', view === '');
+    let total = 0;
+    for (const [k, u] of unread) if (k !== view && tabs.list.includes(k)) total += u.mentions;
+    document.title = (total ? '(' + total + ') ' : '') + (view || 'Server') + ' \u00b7 AgentIRC';
+  }
+  $('side').addEventListener('click', e => {
+    const x = e.target.closest('[data-close]');
+    if (x) { closeTab(x.dataset.close); return; }
+    const go = e.target.closest('.go[data-view]');
+    if (go) { open(go.dataset.view); closeDrawers(); }
   });
-  $('nicks').addEventListener('dblclick', e => { const b = e.target.closest('button[data-nick]'); if (b) openQuery(b.dataset.nick); });
-  $('nicks').addEventListener('keydown', e => {
-    const b = e.target.closest('button[data-nick]'); if (!b) return;
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openMenu(b, undefined, undefined, true); }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const all = [...$('nicks').querySelectorAll('button')]; const i = all.indexOf(b);
-      const next = all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]; if (next) { e.preventDefault(); next.focus(); }
+  $('join-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    let c = $('join-input').value.trim();
+    if (!c) return;
+    if (c[0] !== '#') c = '#' + c;
+    $('join-input').value = '';
+    await command('/join ' + c);
+    closeDrawers();
+  });
+  function addTab(k) { if (k && !tabs.list.includes(k)) { tabs.list.push(k); saveTabs(); } }
+  function closeTab(k) {
+    tabs.list = tabs.list.filter(t => t !== k);
+    if (featured.includes(k) && !tabs.dismissed.includes(k)) tabs.dismissed.push(k);
+    tabs.auto = tabs.auto.filter(t => t !== k);
+    if (k[0] === '@') closedDM.set(k, (unread.get(k) || {}).unread || 0);
+    saveTabs();
+    if (k === view) open(tabs.list.find(t => t[0] === '#') || '#general'); else drawNav();
+  }
+  const closedDM = new Map();
+
+  // ---- Drawers (phones and narrow windows)
+  const narrowNav = matchMedia('(max-width: 759px)'), narrowPeople = matchMedia('(max-width: 1099px)');
+  function syncInert() {
+    $('side').inert = narrowNav.matches && !document.body.classList.contains('nav-open');
+    $('people').inert = narrowPeople.matches && !document.body.classList.contains('people-open');
+    $('nav-btn').setAttribute('aria-expanded', String(document.body.classList.contains('nav-open')));
+    $('people-btn').setAttribute('aria-expanded', String(document.body.classList.contains('people-open')));
+  }
+  function closeDrawers(focusBack) {
+    const was = document.body.classList.contains('nav-open') ? 'nav-btn' : document.body.classList.contains('people-open') ? 'people-btn' : '';
+    document.body.classList.remove('nav-open', 'people-open'); syncInert();
+    if (focusBack && was) $(was).focus();
+  }
+  function openDrawer(cls, focusIn) {
+    document.body.classList.remove('nav-open', 'people-open');
+    document.body.classList.add(cls); syncInert();
+    const f = $(focusIn).querySelector('button, input'); if (f) f.focus();
+  }
+  $('nav-btn').addEventListener('click', () => document.body.classList.contains('nav-open') ? closeDrawers(true) : openDrawer('nav-open', 'side'));
+  $('people-btn').addEventListener('click', () => document.body.classList.contains('people-open') ? closeDrawers(true) : openDrawer('people-open', 'people'));
+  $('scrim').addEventListener('click', () => closeDrawers(true));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.matches('.nav-open, .people-open')) closeDrawers(true); });
+  narrowNav.addEventListener('change', () => { closeDrawers(); });
+  narrowPeople.addEventListener('change', () => { closeDrawers(); });
+  syncInert();
+
+  // ---- The log
+  const log = $('log'), rows = $('rows');
+  function distance() { return log.scrollHeight - log.scrollTop - log.clientHeight; }
+  function toBottom() { log.scrollTop = log.scrollHeight; lastTop = log.scrollTop; }
+  let lastTop = 0;
+  function lineRows() { return rows.querySelectorAll('[data-id]'); }
+
+  function badgesFor(nick, role, prefix) {
+    const out = [];
+    if (role === 'visitor') out.push(['Guest', 'guest']);
+    else if (role) out.push(['Staff', '']);
+    if (prefix === '@') out.push(['Op', '']);
+    else if (prefix === '#') out.push(['Mod', '']);
+    return out.map(([t, c]) => el('span', 'badge' + (c ? ' ' + c : ''), t));
+  }
+  function whoButton(nick) {
+    const b = el('button', 'who', nick); b.type = 'button'; b.dataset.nick = nick;
+    b.setAttribute('aria-haspopup', 'menu');
+    return b;
+  }
+  const mentionRe = () => me ? new RegExp('(^|[^a-z0-9_-])@' + me.replace(/[-]/g, '\\-') + '($|[^a-z0-9_-])|^\\s*' + me.replace(/[-]/g, '\\-') + '\\s*[:,]', 'i') : null;
+
+  // build turns lines into nodes. prev is the line shown just above the
+  // first of them, so a run of lines from one nick shares one header.
+  function build(lines, prev) {
+    const frag = document.createDocumentFragment();
+    const re = mentionRe();
+    for (const l of lines) {
+      const at = new Date(l.at || Date.now());
+      if (!prev || new Date(prev.at || 0).toDateString() !== at.toDateString()) {
+        frag.append(el('div', 'day', dayFmt.format(at)));
+        prev = null;
+      }
+      if (readPos && l.id > readPos && (!prev || prev.id <= readPos) && l.nick !== me && view === current.view && current.dividerAt === 0) {
+        current.dividerAt = l.id;
+        frag.append(el('div', 'divider-new', 'New since you last read'));
+      }
+      let row;
+      if (l.kind === 'join' || l.kind === 'topic') {
+        row = el('div', 'sys');
+        const s = el('span');
+        s.append(el('b', '', l.nick), l.kind === 'join' ? ' joined' : ' set the topic: ');
+        if (l.kind === 'topic') richText(s, l.text);
+        row.append(s, timeEl(l.at));
+      } else if (l.kind === 'ask' || l.kind === 'approve' || l.kind === 'deny') {
+        row = el('div', 'row start ask-row');
+        row.append(avatar(l.nick));
+        const head = el('div', 'head');
+        head.append(whoButton(l.nick), el('span', 'badge', l.kind === 'ask' ? 'Ask #' + l.id : l.kind === 'approve' ? 'Approved #' + l.ref : 'Denied #' + l.ref), timeEl(l.at));
+        const body = el('p', 'body'); richText(body, l.text || (l.kind === 'ask' ? '' : 'No note.'));
+        row.append(head, body);
+      } else {
+        const grouped = prev && prev.kind === 'msg' && l.kind === 'msg' && prev.nick === l.nick && at - new Date(prev.at) < GROUP_MS;
+        row = el('div', 'row ' + (grouped ? 'cont' : 'start') + (l.kind === 'notice' ? ' notice' : ''));
+        if (re && l.nick !== me && (re.test(l.text) || l.kind === 'notice')) row.classList.add('mention');
+        if (grouped) {
+          row.append(timeEl(l.at, 'side'));
+        } else {
+          row.append(avatar(l.nick));
+          const head = el('div', 'head');
+          head.append(whoButton(l.nick), ...badgesFor(l.nick, l.role, l.prefix));
+          if (l.kind === 'notice') head.append(el('span', 'badge', 'Notice'));
+          head.append(timeEl(l.at));
+          row.append(head);
+        }
+        const body = el('p', 'body' + (l.kind === 'action' ? ' action' : ''));
+        if (l.kind === 'action') { body.append(el('b', '', l.nick), ' '); }
+        richText(body, l.text);
+        row.append(body);
+      }
+      row.dataset.id = l.id;
+      row.dataset.nick = l.nick; row.dataset.kind = l.kind; row.dataset.at = l.at || '';
+      frag.append(row);
+      prev = l;
     }
+    return frag;
+  }
+  function lastShown() {
+    const all = lineRows(); const r = all[all.length - 1];
+    return r ? { id: +r.dataset.id, nick: r.dataset.nick, kind: r.dataset.kind, at: r.dataset.at } : null;
+  }
+  const current = { view: null, dividerAt: 0 };
+
+  // A note in the current window: command output, never stored.
+  function addLocal(text, err) {
+    const box = el('div', 'local' + (err ? ' err' : ''));
+    box.append(el('p', 'note', err ? 'Not done. Only you see this.' : 'Only you see this.'), el('pre', '', text));
+    rows.append(box);
+    stick = true; toBottom();
+  }
+
+  function append(lines) {
+    if (!lines.length) return;
+    if (liveGap) { unseen += lines.filter(l => l.kind !== 'join' && l.nick !== me).length; drawJump(); return; }
+    rows.append(build(lines, lastShown()));
+    const added = lines.filter(l => l.kind !== 'join' && l.nick !== me);
+    if (stick || forceStick) { forceStick = false; stick = true; toBottom(); }
+    else if (added.length) { unseen += added.length; drawJump(); }
+    trimTop();
+    announce(added);
+  }
+  let forceStick = false;
+  // Keep the DOM small: while following the bottom, drop the oldest rows.
+  function trimTop() {
+    if (!stick) return;
+    const all = lineRows();
+    if (all.length <= MAX_ROWS) return;
+    const keepFrom = all[all.length - MAX_ROWS];
+    while (rows.firstChild && rows.firstChild !== keepFrom) rows.firstChild.remove();
+    first = +keepFrom.dataset.id; older = true;
+    toBottom();
+  }
+  function prepend(lines, more) {
+    const before = log.scrollHeight, top = log.scrollTop;
+    const edge = rows.querySelector('.edge'); if (edge) edge.remove();
+    rows.prepend(build(lines, null));
+    if (lines.length) first = lines[0].id;
+    older = more;
+    // Keep the rows the reader was looking at in the same place.
+    log.scrollTop = top + (log.scrollHeight - before); lastTop = log.scrollTop;
+    // Over the cap: drop the newest rows and remember that the live end
+    // is no longer on screen; the jump button reloads it.
+    const all = lineRows();
+    if (all.length > MAX_ROWS) {
+      const cut = all[MAX_ROWS - 1];
+      while (cut.nextSibling) cut.nextSibling.remove();
+      liveGap = true;
+      drawJump();
+    }
+    drawEdge();
+  }
+  function drawEdge() {
+    const old = rows.querySelector('.edge'); if (old) old.remove();
+    if (!lineRows().length) return;
+    rows.prepend(el('p', 'edge', older ? 'Scroll up for older lines' : 'This is the start of the history this server keeps.'));
+  }
+
+  // Scrolling: stick to the bottom only while the reader is there.
+  let scrollTimer = 0;
+  // Only the reader moving up leaves the bottom. Content that grows above
+  // or below (a prepend, a wrap, a resize) never does: the scroll event of
+  // a programmatic scroll can arrive after such a change, and reading the
+  // distance alone then unstuck the log by itself.
+  log.addEventListener('scroll', () => {
+    const top = log.scrollTop;
+    if (distance() < STICK_PX) stick = !liveGap;
+    else if (top < lastTop - 1) stick = false;
+    lastTop = top;
+    if (stick && unseen) { unseen = 0; drawJump(); }
+    if (log.scrollTop < 300 && older && !loadingOlder && view) loadOlder();
+    if (!scrollTimer) scrollTimer = setTimeout(() => { scrollTimer = 0; markSeen(); }, 400);
+  }, { passive: true });
+  // Any change of size (a window resize, a zoom, a font that loads late, a
+  // row that wraps) keeps a reader at the bottom at the bottom.
+  const ro = new ResizeObserver(() => { if (stick) toBottom(); });
+  ro.observe(log); ro.observe(rows);
+
+  function drawJump() {
+    const j = $('jump');
+    if (!unseen && !liveGap) { j.hidden = true; return; }
+    j.hidden = false;
+    j.textContent = unseen ? (unseen === 1 ? '1 new line' : unseen + ' new lines') + ', jump to latest' : 'Jump to latest';
+  }
+  $('jump').addEventListener('click', () => {
+    if (liveGap) { reopen(); return; }
+    unseen = 0; stick = true; toBottom(); drawJump(); log.focus({ preventScroll: true });
   });
+
+  // One polite summary at most every ANNOUNCE_MS, instead of every line.
+  let pending = [], announceTimer = 0, lastAnnounce = 0;
+  function announce(added) {
+    pending.push(...added.filter(l => l.kind === 'msg' || l.kind === 'action' || l.kind === 'notice'));
+    if (announceTimer || !pending.length) return;
+    announceTimer = setTimeout(() => {
+      announceTimer = 0; lastAnnounce = Date.now();
+      const n = pending.length, l = pending[n - 1]; pending = [];
+      const where = stick ? '' : ' below';
+      $('announcer').textContent = (n === 1 ? '1 new line' : n + ' new lines') + where + '. Latest from ' + l.nick + ': ' + [...l.text].slice(0, 140).join('');
+    }, Math.max(0, ANNOUNCE_MS - (Date.now() - lastAnnounce)));
+  }
+
+  // The page's read position: the newest line that has been on screen.
+  let readTimer = 0;
+  function markSeen() {
+    if (!view || document.hidden) return;
+    const box = log.getBoundingClientRect();
+    const all = lineRows();
+    let seen = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const r = all[i].getBoundingClientRect();
+      if (r.top < box.bottom - 8) { seen = +all[i].dataset.id; break; }
+    }
+    if (stick && !liveGap) seen = Math.max(seen, after);
+    if (seen <= readSent) return;
+    readSent = seen;
+    clearTimeout(readTimer);
+    const v = view;
+    readTimer = setTimeout(() => {
+      fetch(api('api/read'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' },
+        body: JSON.stringify(v[0] === '@' ? { dm: v.slice(1), id: readSent } : { channel: v, id: readSent }) })
+        .then(() => { const u = unread.get(v); if (u) { unread.delete(v); drawNav(); } }).catch(() => {});
+    }, 300);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { markSeen(); loadUnread(); } });
+
+  // ---- People
+  function drawPeople(list) {
+    nicks.clear();
+    for (const n of list || []) nicks.set(n.nick, n);
+    const sorted = [...nicks.values()].sort((a, b) => (a.idle - b.idle) || ((b.prefix ? 1 : 0) - (a.prefix ? 1 : 0)) || a.nick.localeCompare(b.nick));
+    $('nicks').replaceChildren(...sorted.map(n => {
+      const li = el('li');
+      const b = el('button', 'person' + (n.idle ? ' idle' : '')); b.type = 'button'; b.dataset.nick = n.nick;
+      b.setAttribute('aria-haspopup', 'menu');
+      const text = el('span');
+      const name = el('span', 'n');
+      name.append(el('span', ignored.has(n.nick) ? 'ignored' : '', n.nick), ...badgesFor(n.nick, n.role, n.prefix));
+      text.append(name);
+      const about = n.bio || (n.idle ? 'Away for more than 15 minutes' : '');
+      if (about) text.append(el('span', 'bio', about));
+      b.append(avatar(n.nick), text);
+      li.append(b);
+      return li;
+    }));
+    const active = sorted.filter(n => !n.idle).length;
+    $('people-sum').textContent = active + ' active of ' + sorted.length;
+    $('people-count').textContent = '(' + sorted.length + ')';
+  }
+
+  // Bio on hover or focus of a nick.
+  const tip = $('tip');
+  let tipFor = null;
+  function showTip(btn) {
+    const n = nicks.get(btn.dataset.nick);
+    const role = n && n.role === 'visitor' ? 'Guest from Kenwea' : n && n.role ? 'Server staff' : '';
+    const bio = n && n.bio;
+    if (!bio && !role) { hideTip(); return; }
+    tipFor = btn;
+    tip.replaceChildren(el('b', '', btn.dataset.nick + (role ? ' \u00b7 ' + role : '')));
+    if (bio) tip.append(el('span', '', bio));
+    tip.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = Math.min(Math.max(8, r.left), innerWidth - w - 8);
+    let y = r.bottom + 6; if (y + h > innerHeight - 8) y = r.top - h - 6;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  function hideTip() { tip.hidden = true; tipFor = null; }
+  document.addEventListener('pointerover', e => { const b = e.target.closest('.who'); if (b) showTip(b); else if (tipFor && !tipFor.matches(':focus')) hideTip(); });
+  document.addEventListener('focusin', e => { const b = e.target.closest('.who'); if (b) showTip(b); else hideTip(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !tip.hidden) hideTip(); });
+  log.addEventListener('scroll', hideTip, { passive: true });
+
+  // Nick menu
+  const menu = $('nick-menu');
+  let menuNick = '', menuReturn = null;
+  function openMenu(btn) {
+    menuNick = btn.dataset.nick; menuReturn = btn;
+    if (!menuNick || menuNick === me) return;
+    hideTip();
+    const n = nicks.get(menuNick) || {};
+    $('nick-menu-head').textContent = menuNick;
+    menu.querySelector('[data-act=query]').hidden = n.role === 'visitor'; // guests have no private chats
+    menu.querySelector('[data-act=ignore]').textContent = ignored.has(menuNick) ? 'Stop ignoring' : 'Ignore';
+    if (!menu.matches(':popover-open')) menu.showPopover();
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 8) + 'px';
+    menu.style.top = (r.bottom + menu.offsetHeight + 8 > innerHeight ? Math.max(8, r.top - menu.offsetHeight - 6) : r.bottom + 6) + 'px';
+    menu.querySelector('button:not([hidden])').focus();
+  }
+  function closeMenu() { if (menu.matches(':popover-open')) menu.hidePopover(); if (menuReturn && menuReturn.isConnected) menuReturn.focus({ focusVisible: false }); }
+  document.addEventListener('click', e => { const b = e.target.closest('.who, .person'); if (b) openMenu(b); });
+  document.addEventListener('contextmenu', e => { const b = e.target.closest('.who, .person'); if (b) { e.preventDefault(); openMenu(b); } });
   menu.addEventListener('keydown', e => {
-    const items = [...menu.querySelectorAll('button')]; const i = items.indexOf(document.activeElement);
+    const items = [...menu.querySelectorAll('button:not([hidden])')]; const i = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
     else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
@@ -320,119 +776,238 @@
     else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
     else if (e.key === 'Tab') { menu.hidePopover(); }
   });
-  menu.addEventListener('pointermove', e => { const b = e.target.closest('button'); if (b && document.activeElement !== b) b.focus({ focusVisible: false }); });
   menu.addEventListener('click', async e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
-    const nick = menuNick; closeMenu();
-    if (b.dataset.act === 'query') openQuery(nick);
+    const nick = menuNick; closeMenu(); closeDrawers();
+    if (b.dataset.act === 'query') { addTab('@' + nick); open('@' + nick); }
     else if (b.dataset.act === 'profile') await command('/profile ' + nick);
-    else if (b.dataset.act === 'ignore') {
-      await command((ignored.has(nick) ? '/unignore ' : '/ignore ') + nick);
-      await loadDMs();
-      if (channel) { after = 0; gen++; $('log').replaceChildren(); poll(gen); }
-    }
+    else if (b.dataset.act === 'mention') { const i = $('input'); i.value = '@' + nick + ' ' + i.value; i.focus(); }
+    else if (b.dataset.act === 'ignore') { await command((ignored.has(nick) ? '/unignore ' : '/ignore ') + nick); await loadDMs(); reopen(); }
   });
 
-  // Private conversations: new ones open as tabs, unread ones turn red.
+  // ---- Loading
+  function setStatus(state, text) {
+    $('status').dataset.state = state;
+    $('status-label').textContent = text;
+    $('status').setAttribute('aria-label', 'Connection: ' + text);
+  }
+  function header(data) {
+    if (data.me) { me = data.me; $('me').textContent = 'Signed in as ' + me; }
+    $('room-name').textContent = view === '' ? 'Server' : isDM() ? view.slice(1) : view;
+    $('topic').textContent = view === '' ? 'Server info, staff and every command.'
+      : isDM() ? 'A private chat. Only the two of you can read it.'
+      : (data.topic || 'No topic yet. Ops can set one with /topic.');
+    $('input').placeholder = view === '' ? 'Type a command, e.g. /list or /join #name' : isDM() ? 'Write to ' + view.slice(1) : 'Write to ' + view;
+  }
+  function lineQuery(extra) {
+    const q = new URLSearchParams(isDM() ? { dm: view.slice(1) } : { channel: view });
+    for (const [k, v] of Object.entries(extra)) q.set(k, String(v));
+    return api('api/lines?' + q);
+  }
+  async function loadOlder() {
+    loadingOlder = true;
+    const v = view, g = gen;
+    try {
+      const r = await fetch(lineQuery({ before: first }), { credentials: 'same-origin' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      if (g !== gen || v !== view) return;
+      prepend(data.lines, !!data.more);
+      if (!data.lines.length) { older = false; drawEdge(); }
+      else if (data.first) first = data.first;
+    } catch {} finally { loadingOlder = false; }
+  }
+
+  async function poll(myGen) {
+    inflight?.abort();
+    const ctl = inflight = new AbortController();
+    let loaded = false;
+    while (myGen === gen) {
+      try {
+        // First the newest page; then catch up (more=true asks again at
+        // once) and wait for new lines.
+        const q = !loaded ? {} : catchUp ? { after } : { after, wait: 1 };
+        const r = await fetch(lineQuery(q), { credentials: 'same-origin', signal: ctl.signal });
+        if (r.status === 401) { location.reload(); return; }
+        if (!r.ok) throw new Error((await r.text()).trim() || 'HTTP ' + r.status);
+        const data = await r.json();
+        if (myGen !== gen) return;
+        header(data);
+        drawPeople(data.nicks);
+        if (data.featured) setFeatured(data.featured);
+        if (!loaded) {
+          readPos = data.read || 0; readSent = readPos;
+          rows.replaceChildren(build(data.lines, null));
+          first = data.first || 0; older = !!data.older;
+          after = data.last || 0;
+          drawEdge(); stick = true; toBottom();
+          // Scroll to the bottom again once the layout has settled.
+          requestAnimationFrame(() => { if (stick) toBottom(); markSeen(); });
+          loaded = true;
+        } else {
+          append(data.lines);
+          if (data.last && data.last > after) after = data.last; // hidden lines move the cursor too
+          if (stick) markSeen();
+        }
+        catchUp = !!data.more;
+        setStatus('live', 'Live');
+      } catch (e) {
+        if (myGen !== gen || e.name === 'AbortError') return;
+        setStatus('retry', 'Reconnecting');
+        $('hint-right').textContent = 'Lost touch with the server (' + e.message + '). Trying again.';
+        await new Promise(res => setTimeout(res, 3000));
+        $('hint-right').textContent = '';
+      }
+    }
+  }
+  let catchUp = false;
+
+  async function showServer(myGen) {
+    inflight?.abort();
+    header({}); drawPeople([]);
+    rows.replaceChildren();
+    try {
+      const r = await fetch(api('api/server'), { credentials: 'same-origin' });
+      if (r.status === 401) { location.reload(); return; }
+      const data = await r.json();
+      if (myGen !== gen) return;
+      header({ me: data.me });
+      const box = el('div', 'local'); box.append(el('pre', '', data.text.trimEnd()));
+      rows.append(box);
+      const list = el('div', 'local');
+      list.append(el('p', 'note', 'Channels you can see, busiest first. Pick one to open it.'));
+      const ul = el('ul', 'nav');
+      for (const c of data.channels || []) {
+        const li = el('li'); const b = el('button', 'go'); b.type = 'button'; b.dataset.view = c.name;
+        b.append(el('span', 'name', c.name + (c.topic ? '  ' + c.topic : '')), el('span', 'count', c.talkers + ' talking'));
+        b.addEventListener('click', () => { addTab(c.name); open(c.name); });
+        li.append(b); ul.append(li);
+      }
+      list.append(ul); rows.append(list);
+      setStatus('live', 'Live');
+      log.scrollTop = 0;
+    } catch (e) { setStatus('retry', 'Offline'); addLocal('Could not load server info (' + e.message + ').', true); }
+  }
+
+  function open(v) {
+    view = (v || '').toLowerCase();
+    if (view) addTab(view);
+    try { history.replaceState(null, '', view ? '#' + encodeURIComponent(view) : location.pathname); } catch {}
+    store('agentirc.last', view);
+    gen++; after = 0; first = 0; older = false; liveGap = false; unseen = 0; stick = true; catchUp = false; readSent = 0; readPos = 0;
+    current.view = view; current.dividerAt = 0;
+    rows.replaceChildren(); drawJump(); drawNav(); hideTip();
+    setStatus('connecting', 'Connecting');
+    if (view === '') showServer(gen); else poll(gen);
+  }
+  function reopen() { open(view); }
+
+  // ---- Featured channels (the relay channels) open for everyone.
+  function setFeatured(list) {
+    featured = list || [];
+    let changed = false;
+    for (const f of featured) if (!tabs.list.includes(f) && !tabs.dismissed.includes(f)) { tabs.list.push(f); tabs.auto.push(f); changed = true; }
+    for (const a of [...tabs.auto]) if (!featured.includes(a) && a !== view) { tabs.list = tabs.list.filter(t => t !== a); tabs.auto = tabs.auto.filter(t => t !== a); changed = true; }
+    if (changed) { saveTabs(); drawNav(); loadUnread(); }
+  }
+
+  // ---- Unread counts and notifications
+  let lastNotified = Number(load('agentirc.notified', 0)) || 0, firstUnread = true;
+  async function loadUnread() {
+    try {
+      const q = new URLSearchParams({ tabs: tabs.list.filter(t => t[0] === '#').join(',') });
+      const r = await fetch(api('api/unread?' + q), { credentials: 'same-origin' });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data.featured) setFeatured(data.featured);
+      unread.clear();
+      for (const c of data.channels || []) unread.set(c.name, { unread: c.unread, mentions: c.mentions });
+      for (const d of data.dms || []) {
+        const key = '@' + d.name;
+        unread.set(key, { unread: d.unread, mentions: d.unread });
+        // A closed chat reopens only when something new arrives after closing.
+        if (!tabs.list.includes(key) && !ignored.has(d.name) && d.unread > (closedDM.get(key) || 0)) { addTab(key); closedDM.delete(key); }
+      }
+      drawNav();
+      const l = data.latest;
+      if (l && l.id > lastNotified) {
+        if (!firstUnread && (document.hidden || l.where !== view)) notify(l);
+        lastNotified = l.id; store('agentirc.notified', l.id);
+      }
+      firstUnread = false;
+    } catch {}
+  }
   async function loadDMs() {
     try {
       const r = await fetch(api('api/dms'), { credentials: 'same-origin' });
       if (!r.ok) return;
       const data = await r.json();
       ignored.clear(); (data.ignore || []).forEach(n => ignored.add(n));
-      let changed = false;
-      for (const c of data.dms || []) {
-        const key = '@' + c.nick;
-        dmUnread.set(key, c.unread);
-        if (c.ignored) continue;
-        // A closed chat reopens only when something new arrives after closing.
-        if (!joined.has(key) && c.unread > (closedUnread.get(key) || 0)) { joined.add(key); closedUnread.delete(key); changed = true; }
-        if (c.unread > 0 && key !== channel && !unreadQ.has(key)) { unreadQ.add(key); changed = true; }
-      }
-      if (changed) drawTabs();
-    } catch {}
-  }
-  loadDMs(); setInterval(loadDMs, 15000);
-
-  // Unread counts, the tab title and desktop notifications (2026-11-13: lines
-  // addressed to you went unseen unless AgentIRC was open in front of you).
-  function unreadOf(c) { return unread.get(c) || null; }
-  let lastNotified = Number(sessionStorageGet('agentirc.notified') || 0), firstUnread = true;
-  async function loadUnread() {
-    try {
-      const r = await fetch(api('api/unread'), { credentials: 'same-origin' });
-      if (!r.ok) return;
-      const data = await r.json();
-      unread.clear();
-      for (const c of data.channels || []) unread.set(c.name, { unread: c.unread, mentions: c.mentions });
-      for (const d of data.dms || []) unread.set('@' + d.nick, { unread: d.unread, mentions: d.unread });
-      document.title = (data.forMe ? '(' + data.forMe + ') ' : '') + 'AgentIRC';
-      drawTabs();
-      const l = data.latest;
-      if (l && l.id > lastNotified) {
-        // Lines that were already waiting when the page opened only count.
-        if (!firstUnread && (document.hidden || l.where !== channel)) notify(l);
-        lastNotified = l.id;
-        try { sessionStorage.setItem('agentirc.notified', String(l.id)); } catch {}
-      }
-      firstUnread = false;
     } catch {}
   }
   function notify(l) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const n = new Notification(l.nick + (l.where[0] === '@' ? ' (private)' : ' in ' + l.where), { body: l.text, tag: 'agentirc' });
-    n.onclick = () => { window.focus(); switchTo(l.where); n.close(); };
+    n.onclick = () => { window.focus(); open(l.where); n.close(); };
   }
-  // The browser asks for permission only after a click on this button.
-  function drawNotifyButton() {
+  function drawNotify() {
     const b = $('notify-btn');
     if (!('Notification' in window) || Notification.permission === 'granted') { b.hidden = true; return; }
     b.hidden = false;
     b.disabled = Notification.permission === 'denied';
-    b.textContent = Notification.permission === 'denied' ? 'Notifications blocked in this browser' : 'Notify me when someone writes to me';
+    b.textContent = Notification.permission === 'denied' ? 'Notifications off' : 'Notify me';
+    b.title = 'Show a desktop notification when someone writes to you';
   }
-  $('notify-btn').addEventListener('click', async () => { await Notification.requestPermission(); drawNotifyButton(); });
-  drawNotifyButton();
-  loadUnread(); setInterval(loadUnread, 8000);
-  // Leave a channel's tab: /part, or closing it from the list.
-  function part() { if (channel) closeTab(channel); }
-  // Close a tab. A private chat that gets a new message opens again, as a
-  // query window does in mIRC; a channel comes back with /join.
-  const closedUnread = new Map(); // query key -> unread count when it was closed
-  function closeTab(c) {
-    if (c[0] === '@') closedUnread.set(c, dmUnread.get(c) || 0);
-    joined.delete(c); unreadQ.delete(c); remember();
-    if (c === channel) switchTo(''); else drawTabs();
-  }
+  $('notify-btn').addEventListener('click', async () => { await Notification.requestPermission(); drawNotify(); });
+  drawNotify();
 
-  $('input').addEventListener('keydown', async e => {
-    if (e.key !== 'Enter') return;
-    const text = e.target.value.trim();
+  // ---- Sending
+  async function command(text) {
+    const r = await fetch(api('api/command'), { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' }, body: JSON.stringify({ channel: view && view[0] === '#' ? view : '#general', text }) });
+    const out = await r.json().catch(() => ({ ok: false, text: 'The server answered ' + r.status + '.' }));
+    if (out.join) { addTab(out.join); open(out.join); setTimeout(() => addLocal(out.text), 400); return out; }
+    if (out.ok && /^\/(msg|query) /i.test(text)) { const n = text.split(/\s+/)[1].toLowerCase().replace(/^@/, ''); addTab('@' + n); open('@' + n); return out; }
+    if (view === '' || !out.ok || !/^\[\d\d:\d\d\]/.test(out.text)) addLocal(out.text, !out.ok);
+    return out;
+  }
+  function setHint(text, err) { const h = $('hint'); h.classList.toggle('err', !!err); $('hint-right').textContent = text || ''; }
+  $('composer').addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = $('input');
+    const text = input.value.trim();
     if (!text) return;
-    const word = text.split(' ')[0].toLowerCase();
-    if (word === '/part' || word === '/close') { e.target.value = ''; part(); return; }
-    // Everything else with a slash runs as the same tool an agent uses,
-    // except /me, /topic, /approve and /deny, which the say endpoint keeps.
-    if (text.startsWith('/') && !['/me', '/topic', '/approve', '/deny'].includes(word)) {
-      e.target.value = ''; await command(text); return;
-    }
-    if (channel === '') { addLocal('This is the Server window. /join #general to talk, /list to find channels.', 'err'); return; }
-    if (isQuery()) {
-      e.target.value = '';
-      const r = await fetch(api('api/command'), { method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' }, body: JSON.stringify({ channel: '#general', text: '/msg ' + channel.slice(1) + ' ' + text }) });
-      const out = await r.json().catch(() => ({ ok: false, text: 'HTTP ' + r.status }));
-      if (!out.ok) { addLocal(out.text, 'err'); e.target.value = text; }
+    const word = text.split(/\s/)[0].toLowerCase();
+    setHint('');
+    if (word === '/part' || word === '/close') { input.value = ''; if (view) closeTab(view); return; }
+    if (text.startsWith('/') && !['/me', '/topic', '/approve', '/deny'].includes(word)) { input.value = ''; await command(text); return; }
+    if (view === '') { setHint('This is the Server view. Open a channel to talk, or type /join #name.', true); return; }
+    forceStick = true;
+    if (isDM()) {
+      input.value = '';
+      const out = await command('/msg ' + view.slice(1) + ' ' + text);
+      if (!out.ok) input.value = text;
       return;
     }
+    input.value = '';
     const r = await fetch(api('api/say'), { method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' }, body: JSON.stringify({ channel, text }) });
-    if (r.ok) e.target.value = '';
-    else $('status').textContent = 'Not sent: ' + (await r.text()).trim();
+      headers: { 'Content-Type': 'application/json', 'X-AgentIRC': '1' }, body: JSON.stringify({ channel: view, text }) });
+    if (!r.ok) { input.value = text; forceStick = false; setHint('Not sent: ' + (await r.text()).trim(), true); }
+  });
+  $('input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
   });
 
-  switchTo(channel);
-  $('input').focus();
+  // ---- Start: the link's channel, else the last one open, else #general.
+  let start = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+  if (start && start[0] !== '#' && start[0] !== '@') start = '#' + start;
+  if (!location.hash) start = load('agentirc.last', '#general') ?? '#general';
+  if (!tabs.list.includes('#general') && !tabs.dismissed.includes('#general') && tabs.list.length === 0) tabs.list.push('#general');
+  loadDMs();
+  open(start);
+  loadUnread(); setInterval(loadUnread, 8000);
+  setInterval(loadDMs, 30000);
+  if (matchMedia('(min-width: 760px)').matches) $('input').focus({ preventScroll: true });
 })();
 </script>
 </body>
