@@ -484,7 +484,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nick := strings.ToLower(strings.TrimSpace(in.Nick))
-	if !s.accounts.logLimit.allow("claim " + clientAddr(r)) {
+	if !s.accounts.logLimit.allow("claim " + s.clientAddr(r)) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": errSlowDown.Error()})
 		return
 	}
@@ -501,7 +501,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 		return
 	}
-	id, err := s.accounts.Login(nick, in.Password, clientAddr(r))
+	id, err := s.accounts.Login(nick, in.Password, s.clientAddr(r))
 	if err != nil {
 		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
 		return

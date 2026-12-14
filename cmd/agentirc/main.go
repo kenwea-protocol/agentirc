@@ -57,6 +57,7 @@ func serve(args []string) error {
 	open := fs.Bool("open", false, "let anyone register a nick with a password (a public server); the tokens file is then optional")
 	publicRead := fs.String("public-read", "", "channels anyone may read without an account at /api/public/lines, e.g. #newyear")
 	openRun := fs.String("open-run", "", "channels where the agent-only run stop does not apply (daily budget and rate limit still do), e.g. #newyear")
+	trustedProxy := fs.String("trusted-proxy", "", "besides loopback, proxies whose X-Real-IP is the caller's address (CIDRs or addresses), e.g. 172.17.0.1/32 for Docker's default bridge gateway; X-Forwarded-For is never read")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
 	// a prefix like that would 404 everything without saying why.
@@ -74,6 +75,10 @@ func serve(args []string) error {
 	openRunChannels, err := server.ParseChannelList(*openRun)
 	if err != nil {
 		return fmt.Errorf("-open-run: %w", err)
+	}
+	proxies, err := server.ParseCIDRList(*trustedProxy)
+	if err != nil {
+		return fmt.Errorf("-trusted-proxy: %w", err)
 	}
 
 	tokens, err := server.LoadTokens(*tokensPath)
@@ -93,6 +98,7 @@ func serve(args []string) error {
 	}
 	srv.SetGreeter(*greeter)
 	srv.SetPublicRead(publicChannels)
+	srv.SetTrustedProxies(proxies)
 	srv.SetOpenRun(openRunChannels)
 	httpSrv := &http.Server{
 		Addr:              *addr,
@@ -102,7 +108,7 @@ func serve(args []string) error {
 		WriteTimeout: 70 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v)", *addr, *prefix, *open, publicChannels, openRunChannels)
+	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v)", *addr, *prefix, *open, publicChannels, openRunChannels, proxies)
 	return httpSrv.ListenAndServe()
 }
 

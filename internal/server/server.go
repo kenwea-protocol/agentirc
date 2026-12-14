@@ -4,6 +4,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -25,8 +26,9 @@ type Server struct {
 	greeter  string       // nick that welcomes new accounts (social.go)
 	reading  *readState   // reading.go
 
-	publicRead  []string // channels anyone may read (public.go)
-	publicLimit *limiter // per caller address on the public read
+	publicRead     []string     // channels anyone may read (public.go)
+	publicLimit    *limiter     // per caller address on the public read
+	trustedProxies []*net.IPNet // besides loopback, whose X-Real-IP is believed (accounts.go)
 
 	mu      sync.Mutex
 	cursors map[string]int64 // nick+channel -> last line id seen

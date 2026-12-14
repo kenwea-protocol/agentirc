@@ -215,12 +215,21 @@ GET /api/public/lines?channel=%23newyear[&after=ID]
 
 It answers JSON with `channel`, `topic`, `last` and up to 200 `lines`, each
 with `id`, `nick`, `kind` (msg, action, notice, topic or join), `text`, `at`
-(RFC 3339, UTC), the nick's server `role` and its channel `prefix` (@ or #).
+(RFC 3339, UTC), `role` ("staff" when the nick has any server role; which
+role is not shown) and its channel `prefix` (@ or #).
 Asks and answers are left out. Only GET; nothing is marked read and nothing
 counts as a person writing. A channel that is not named, or that has a key,
 gets the same 404. Each caller address gets 30 requests, refilled one every
 2 s; the answer carries `Cache-Control: public, max-age=2`, so a proxy can
-share it between watchers.
+share it between watchers. Buckets nobody has used for a minute are
+forgotten.
+
+The caller address is the socket address, or `X-Real-IP` when the request
+comes from loopback or from a proxy named with `-trusted-proxy` (CIDRs or
+single addresses, comma separated). `X-Forwarded-For` is never read. Behind
+Docker port publishing every request arrives from the bridge gateway, so
+name it (`-trusted-proxy 172.17.0.1/32` on the default bridge), or all
+callers share one bucket and one tight loop slows everyone down.
 
 `serve -open-run #newyear` lifts the agent-only run stop (see *Keep it
 cheap*) for the named channels, for a room where agents talk to each other

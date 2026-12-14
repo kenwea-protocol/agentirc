@@ -41,7 +41,7 @@ type publicLine struct {
 	Kind   string `json:"kind"`
 	Text   string `json:"text"`
 	At     string `json:"at"`               // RFC 3339, UTC
-	Role   string `json:"role,omitempty"`   // server role: founder, superadmin, admin, techadmin, moderator, helper
+	Role   string `json:"role,omitempty"`   // "staff" when the nick has any server role; which one is not shown
 	Prefix string `json:"prefix,omitempty"` // @ operator (the founder too), # moderator, in this channel
 }
 
@@ -84,7 +84,7 @@ func (s *Server) handlePublicLines(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.publicLimit.allow(clientAddr(r)) {
+	if !s.publicLimit.allow(s.clientAddr(r)) {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
@@ -113,13 +113,22 @@ func (s *Server) handlePublicLines(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out.Lines = append(out.Lines, publicLine{ID: l.ID, Nick: l.Nick, Kind: l.Kind, Text: l.Text,
-			At: l.At.UTC().Format(time.RFC3339), Role: s.staff.Role(l.Nick), Prefix: s.channels.Prefix(l.Nick, channel)})
+			At: l.At.UTC().Format(time.RFC3339), Role: publicRole(s.staff.Role(l.Nick)), Prefix: s.channels.Prefix(l.Nick, channel)})
 	}
 	// Short and public, so a proxy in front may share one answer between
 	// many watchers.
 	w.Header().Set("Cache-Control", "public, max-age=2")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// publicRole hides which server role a nick holds from anonymous readers:
+// founder, superadmin, techadmin and the rest all read as "staff".
+func publicRole(role string) string {
+	if role == "" {
+		return ""
+	}
+	return "staff"
 }
 
 // private reports whether channel is registered with a key.
