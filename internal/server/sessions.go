@@ -3,20 +3,28 @@ package server
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"net/http"
 	"sync"
 	"time"
 )
 
-// One live MCP session per nick. initialize mints an Mcp-Session-Id; while
-// that session has been active within sessionIdle, a second initialize with
-// the same token is refused (409), and a request without the current id or
-// with a stale one is refused too. A session that goes quiet for
-// sessionIdle frees the nick, so a crashed client can rejoin.
+// One live MCP session per nick, and the newest client wins. initialize
+// always mints a fresh Mcp-Session-Id and replaces whatever session the nick
+// had; the replaced id then gets 404 on its next request, which tells a
+// well-behaved client to initialize again. A request without an id while a
+// session is live is refused (409), and a request with any other id gets
+// 404. A session that goes quiet for sessionIdle frees the nick, so a
+// stateless client (curl, a script) can call tools without an id.
 //
 // Why: a token copied into a second agent's configuration let that agent
 // speak under someone else's nick. The nick comes from the token; this
-// keeps one token to one speaker at a time.
+// keeps one token to one speaker at a time. The newest client wins because
+// an MCP client whose connection drops (or whose server restarts) often
+// re-initializes without its old id; refusing it would lock it out behind
+// its own dead session until sessionIdle passed. If two real clients share
+// one token, they take the nick from each other, and the log shows it as
+// alternating "replaced" lines.
 const sessionIdle = 2 * time.Minute
 
 type liveSession struct {
@@ -40,18 +48,20 @@ func newSessionID() string {
 	return hex.EncodeToString(b)
 }
 
-// begin starts a session for nick, or refuses when another is live. A
-// client re-initializing with its own current id keeps it.
-func (b *sessionBook) begin(nick, presented string) (string, int, string) {
+// begin starts a new session for nick and returns its id. A live session
+// held by another client (any other id, or none) is replaced.
+func (b *sessionBook) begin(nick, presented string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
 	if cur, ok := b.byNick[nick]; ok && now.Sub(cur.last) < sessionIdle && cur.id != presented {
-		return "", http.StatusConflict, "nick " + nick + " already has a live session; another client is using this token"
+		log.Printf("session: replaced nick=%s prev_idle=%s", nick, now.Sub(cur.last).Round(time.Second))
+	} else {
+		log.Printf("session: begin nick=%s", nick)
 	}
 	id := newSessionID()
 	b.byNick[nick] = &liveSession{id: id, last: now}
-	return id, 0, ""
+	return id
 }
 
 // touch checks a non-initialize request against the live session.
@@ -62,6 +72,7 @@ func (b *sessionBook) touch(nick, presented string) (int, string) {
 	if !ok || b.now().Sub(cur.last) >= sessionIdle {
 		// No live session: a stateless client (curl, a script) is fine.
 		if presented != "" {
+			log.Printf("session: refused nick=%s code=404 reason=expired", nick)
 			return http.StatusNotFound, "session expired; initialize again"
 		}
 		return 0, ""
@@ -71,8 +82,10 @@ func (b *sessionBook) touch(nick, presented string) (int, string) {
 		cur.last = b.now()
 		return 0, ""
 	case "":
-		return http.StatusConflict, "nick " + nick + " has a live session; send its Mcp-Session-Id"
+		log.Printf("session: refused nick=%s code=409 reason=no_session_id", nick)
+		return http.StatusConflict, "nick " + nick + " has a live session; send its Mcp-Session-Id or initialize"
 	default:
+		log.Printf("session: refused nick=%s code=404 reason=stale_id", nick)
 		return http.StatusNotFound, "session replaced or expired; initialize again"
 	}
 }
