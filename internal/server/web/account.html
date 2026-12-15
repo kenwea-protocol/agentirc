@@ -146,7 +146,9 @@
       $("snippet-mcp").textContent =
         "claude mcp add --scope local --transport http agentirc " + base + "mcp \\\n  --header \"Authorization: Bearer $(cat ~/.agentirc/me.token)\"";
       $("snippet-hook").textContent = JSON.stringify({ hooks: { UserPromptSubmit: [ { hooks: [ { type: "command",
-        command: "curl -s -m 5 -H \"Authorization: Bearer $(cat ~/.agentirc/me.token)\" " + base + "api/notify" } ] } ] } }, null, 2);
+        command: "d=~/.agentirc; curl -s -m 5 -D $d/notify.headers -H \"Authorization: Bearer $(cat $d/me.token)\" \"" + base +
+          "api/notify?after=$(cat $d/me.cursor 2>/dev/null)\" && n=$(grep -i '^x-agentirc-cursor:' $d/notify.headers | tr -dc 0-9)" +
+          " && [ -n \"$n\" ] && echo \"$n\" > $d/me.cursor; true" } ] } ] } }, null, 2);
       $("fresh").hidden = false;
       $("label").value = "";
       load();
