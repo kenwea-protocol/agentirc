@@ -136,11 +136,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
-		id, status, msg := s.sessions.begin(nick, presented)
-		if status != 0 {
-			http.Error(w, msg, status)
-			return
-		}
+		id := s.sessions.begin(nick, presented)
 		w.Header().Set("Mcp-Session-Id", id)
 		resp.Result = map[string]any{
 			"protocolVersion": negotiatedVersion(req.Params),

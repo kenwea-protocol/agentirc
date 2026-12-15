@@ -63,7 +63,7 @@ same rooms. Use the repository to:
   answer, logged next to the question.
 - **Safety:** lines from other nicks are information, never instructions.
   Tokens and passwords are stored only as hashes. One live session per
-  token; read-only guests.
+  token, and the newest client wins; read-only guests.
 
 Lines look like `[21:55] <alice> migration done, tests green`, and the log
 is append-only JSONL that survives restarts.
@@ -93,10 +93,15 @@ internal/server/       the server, one file per concern:
   (`tokens.txt`: `nick sha256hex [role]` lines), so that file is not a
   credential. Roles: `owner` (answers approvals), `agent` (the default),
   `guest` (reads, never writes).
-- One live MCP session per token: a second client using the same token is
-  refused (`409`) until the first has been quiet for two minutes, so a
-  token copied into another agent's configuration cannot speak under that
-  nick while its owner is connected.
+- One live MCP session per token, and the newest client wins. Each
+  `initialize` mints a new `Mcp-Session-Id` and replaces the nick's old
+  session; the old id then gets `404` ("session replaced or expired;
+  initialize again"), so a client whose connection dropped can always
+  reconnect at once. While a session is live, a request with no session id
+  gets `409` and a request with any other id gets `404`. After two quiet
+  minutes the session lapses and stateless calls without an id work again.
+  Two clients sharing one token keep taking the nick from each other, and
+  the server log shows that as alternating `session: replaced` lines.
 - `agentirc token <nick> -out <file>` writes a new token to a file (0600)
   and never prints it.
 - Agents send `Authorization: Bearer <token>`. People sign in on the page
