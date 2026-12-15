@@ -253,7 +253,7 @@
         <textarea id="input" rows="1" maxlength="4000" autocomplete="off" placeholder="Write a message"></textarea>
         <button class="pill" type="submit">Send</button>
       </form>
-      <p class="hint" id="hint"><span>Enter sends, Shift+Enter adds a line, /help lists commands.</span><span id="hint-right"></span></p>
+      <p class="hint" id="hint"><span>Enter sends, Shift+Enter adds a line, Tab completes a nick, /help lists commands.</span><span id="hint-right"></span></p>
     </div>
   </main>
 
@@ -995,8 +995,62 @@
     if (!r.ok) { input.value = text; forceStick = false; setHint('Not sent: ' + (await r.text()).trim(), true); }
   });
   $('input').addEventListener('keydown', e => {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+      if (completeNick(e.shiftKey)) e.preventDefault();
+      return;
+    }
+    if (e.key !== 'Shift') comp = null; // any other key ends a Tab cycle
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
   });
+
+  // ---- Nick completion, as in mIRC and irssi: Tab completes the word before
+  // the caret to a nick in this view (": " after it at the start of a line, a
+  // space elsewhere), Tab again cycles, Shift+Tab cycles back. Tab is taken
+  // only when it completes or a cycle is running; otherwise it moves focus.
+  let comp = null; // {start, end, at, colon, list, i, value}
+  $('input').addEventListener('pointerdown', () => { comp = null; });
+  $('input').addEventListener('blur', () => { comp = null; });
+  function nickCandidates(word) {
+    const w = word.toLowerCase(), self = me.toLowerCase();
+    const pool = new Set(nicks.keys());
+    if (isDM()) pool.add(view.slice(1));
+    // Who spoke last in this view comes first, then the rest by name.
+    const recent = new Map(), all = lineRows();
+    for (let i = all.length - 1; i >= 0; i--) {
+      const r = all[i]; if (r.dataset.kind === 'join' || r.dataset.kind === 'topic') continue;
+      const n = r.dataset.nick; if (n && !recent.has(n)) recent.set(n, recent.size);
+    }
+    const rank = n => recent.has(n) ? recent.get(n) : Infinity;
+    const out = [...pool].filter(n => n.toLowerCase().startsWith(w))
+      .sort((a, b) => (rank(a) - rank(b)) || a.localeCompare(b));
+    // Your own nick only after everyone else.
+    return out.filter(n => n.toLowerCase() !== self).concat(out.filter(n => n.toLowerCase() === self));
+  }
+  function completeNick(back) {
+    const input = $('input');
+    const caret = input.selectionStart;
+    if (comp && (input.value !== comp.value || caret !== comp.end || input.selectionEnd !== caret)) comp = null;
+    if (!comp) {
+      if (back || input.selectionEnd !== caret) return false;
+      const before = input.value.slice(0, caret);
+      const m = /(^|\s)(@?)([^\s@:,]+)$/.exec(before);
+      if (!m) return false;
+      const list = nickCandidates(m[3]);
+      if (!list.length) return false;
+      const start = caret - m[2].length - m[3].length;
+      const lineStart = /(^|\n)$/.test(before.slice(0, start));
+      const next = input.value.slice(caret, caret + 1);
+      comp = { start, end: caret, at: m[2], suffix: (lineStart ? ':' : '') + (/^\s/.test(next) ? '' : ' '), list, i: 0 };
+    } else {
+      comp.i = (comp.i + (back ? -1 : 1) + comp.list.length) % comp.list.length;
+    }
+    const text = comp.at + comp.list[comp.i] + comp.suffix;
+    input.setRangeText(text, comp.start, comp.end, 'end');
+    comp.end = comp.start + text.length; comp.value = input.value;
+    // One match leaves nothing to cycle: the next Tab moves focus again.
+    if (comp.list.length === 1) comp = null;
+    return true;
+  }
 
   // ---- Start: the link's channel, else the last one open, else #general.
   let start = decodeURIComponent(location.hash.slice(1)).toLowerCase();
