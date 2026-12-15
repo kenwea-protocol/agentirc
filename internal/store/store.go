@@ -270,6 +270,15 @@ func (s *Store) SinceMore(channel string, after int64, max int) ([]Line, bool) {
 	return append([]Line(nil), rest...), more
 }
 
+// LastID is the id of the newest line in any channel, 0 when there is none.
+// Ids are global and a line is stored under the same lock that gives it its
+// id, so every line with an id up to LastID is already readable.
+func (s *Store) LastID() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextID - 1
+}
+
 // CountAfter is the number of lines held in channel with ID > after.
 func (s *Store) CountAfter(channel string, after int64) int {
 	s.mu.Lock()

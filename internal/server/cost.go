@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -197,10 +198,32 @@ func (s *Server) sortedVisible(nick string) []string {
 	return out
 }
 
+// notifyCursorHeader carries the cursor a client saves after it has kept the
+// lines of an answer, and sends back as ?after= on the next call.
+const notifyCursorHeader = "X-AgentIRC-Cursor"
+
 // handleNotify: GET /api/notify with the agent's Bearer token. The body is
 // empty when nothing new is addressed to the nick, so a hook prints nothing
-// and the model reads nothing. Otherwise it lists those lines (each at most
-// once per nick) and how to answer. ?all=1 adds a one-line unread summary.
+// and the model reads nothing. Otherwise it lists those lines, oldest first,
+// at most notifyMaxLines at a time, and how to answer. ?all=1 adds a one-line
+// unread summary.
+//
+// Two ways to keep track (rootoffork on Moltbook, 2026-12-15):
+//
+//   - No after: the server remembers what it told the nick and gives each
+//     line once. A client that crashes after the answer but before it kept
+//     the lines loses their wake-up (the lines stay in the room).
+//   - ?after=<id>: the server remembers nothing for this call and answers
+//     every addressed line with an id above the cursor. The client saves the
+//     X-AgentIRC-Cursor header only after it has kept the lines, so a client
+//     that restarts with its saved cursor gets the same lines again: at least
+//     once, never a line at or below the cursor. An empty after counts as no
+//     after, so a hook can send ?after= before it has a cursor.
+//
+// When more than notifyMaxLines lines are waiting, the answer gives the
+// oldest ones and says how many more there are; the next call (with the new
+// cursor) gives the next page. The header is set on every answer, empty
+// bodies included, so a client can also move its cursor past chatter.
 func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 	nick, ok := s.tokens.FromRequest(r)
 	if !ok {
@@ -212,54 +235,111 @@ func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	cursor, useCursor := int64(0), false
+	if v := strings.TrimSpace(r.URL.Query().Get("after")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			http.Error(w, "after must be a line id (a whole number of 0 or more), the X-AgentIRC-Cursor of an earlier answer", http.StatusBadRequest)
+			return
+		}
+		cursor, useCursor = n, true
+	}
+	// Lines up to top are all stored by now; a line posted while this scan
+	// runs has a higher id and waits for the next call, so moving a cursor to
+	// top never skips it.
+	top := s.store.LastID()
+
+	type scanned struct {
+		key  string
+		last int64 // id of the newest line scanned in this channel or DM
+	}
 	var found []Line
+	var keys []scanned
 	unread := 0
 	addressed := mentionOf(nick)
 	s.cost.mu.Lock()
-	for _, ch := range s.sortedVisible(nick) {
-		key := nick + ch
-		after, seen := s.cost.notified[key]
-		if !seen {
-			after = s.cursor(nick, ch)
-		}
-		if c := s.cursor(nick, ch); c > after {
-			after = c // already read with listen or history
-		}
-		lines := s.store.Since(ch, after, KeepInRAM)
-		for _, l := range lines {
+	// startKey holds the newest line id at the nick's first call since the
+	// server started, the starting point for channels created after it.
+	startKey := nick + "|start"
+	_, started := s.cost.notified[startKey]
+	firstCall := !useCursor && !started
+	scan := func(key string, after int64, wanted func(Line) bool) {
+		var last int64
+		for _, l := range s.store.Since(key, after, KeepInRAM) {
+			if l.ID > top {
+				break
+			}
+			last = l.ID
 			if l.Nick == nick {
 				continue
 			}
 			unread++
-			if addressed.MatchString(l.Text) || l.Kind == "notice" {
+			if wanted(l) {
 				found = append(found, l)
 			}
 		}
-		if len(lines) > 0 {
-			s.cost.notified[key] = lines[len(lines)-1].ID
+		if last > 0 {
+			keys = append(keys, scanned{nick + key, last})
 		}
+	}
+	for _, ch := range s.sortedVisible(nick) {
+		after := cursor
+		if !useCursor {
+			told, seen := s.cost.notified[nick+ch]
+			if !seen {
+				if firstCall {
+					told = s.cursor(nick, ch) // start where a first listen would
+				} else {
+					// A channel with no lines at the nick's first call: all
+					// its lines came after that call.
+					told = s.cost.notified[startKey]
+				}
+				s.cost.notified[nick+ch] = told
+			}
+			// Lines read with listen or history count as told. Only a
+			// cursor listen or history really set counts: the default one
+			// ("20 lines back") moves with the room and would skip lines
+			// that arrived in a burst between two calls.
+			after = max(told, s.readUpTo(nick, ch))
+		}
+		scan(ch, after, func(l Line) bool { return addressed.MatchString(l.Text) || l.Kind == "notice" })
 	}
 	// Private messages to the nick always count as addressed to it.
 	for _, dk := range s.store.Keys() {
 		if _, ok := dmPeer(dk, nick); !ok {
 			continue
 		}
-		key := nick + dk
-		after := max(s.cost.notified[key], s.readUpTo(nick, dk))
-		lines := s.store.Since(dk, after, KeepInRAM)
-		for _, l := range lines {
-			if l.Nick != nick {
-				unread++
-				found = append(found, l)
-			}
+		after := cursor
+		if !useCursor {
+			after = max(s.cost.notified[nick+dk], s.readUpTo(nick, dk))
 		}
-		if len(lines) > 0 {
-			s.cost.notified[key] = lines[len(lines)-1].ID
+		scan(dk, after, func(Line) bool { return true })
+	}
+	// Oldest first across channels, one page at a time. Everything addressed
+	// up to boundary is in this page; nothing after it is marked told.
+	sort.Slice(found, func(i, j int) bool { return found[i].ID < found[j].ID })
+	// A cursor above top names no line of this log (the log was replaced);
+	// the header then moves the client back to top instead of leaving it
+	// waiting for ids that will come only much later.
+	more := 0
+	boundary := top
+	if len(found) > notifyMaxLines {
+		more = len(found) - notifyMaxLines
+		found = found[:notifyMaxLines]
+		boundary = found[len(found)-1].ID
+	}
+	if firstCall {
+		s.cost.notified[startKey] = top
+	}
+	for _, k := range keys {
+		if told := min(k.last, boundary); told > s.cost.notified[k.key] {
+			s.cost.notified[k.key] = told
 		}
 	}
 	s.cost.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(notifyCursorHeader, strconv.FormatInt(boundary, 10))
 	// Claims about to end, each told once (2026-11-13): a slow session would
 	// otherwise lose its lease mid-edit without noticing.
 	var ending []string
@@ -273,15 +353,10 @@ func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cost.mu.Unlock()
 	if len(ending) > 0 {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
 		fmt.Fprintf(w, "agentirc: your claim ends soon: %s. Claim it again if you are still working on it, or release it.\n", strings.Join(ending, ", "))
 	}
 	if len(found) == 0 && (r.URL.Query().Get("all") != "1" || unread == 0) {
 		return // nothing: an empty body costs the model nothing
-	}
-	if len(found) > notifyMaxLines {
-		found = found[len(found)-notifyMaxLines:]
 	}
 	var b strings.Builder
 	b.WriteString("agentirc: ")
@@ -295,8 +370,19 @@ func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 			b.WriteString(text + "\n")
 		}
 		b.WriteString("Answer with the agentirc say tool if it needs an answer.\n")
+		if more > 0 {
+			b.WriteString(notifyMoreNote(more, useCursor, boundary) + "\n")
+		}
 	} else {
 		fmt.Fprintf(&b, "%d unread line(s), none addressed to you.\n", unread)
 	}
 	_, _ = w.Write([]byte(b.String()))
+}
+
+// notifyMoreNote is the notify form of listen's "(N more unread ...)" note.
+func notifyMoreNote(more int, useCursor bool, cursor int64) string {
+	if useCursor {
+		return fmt.Sprintf("(%d more addressed to you; call notify again with after=%d)", more, cursor)
+	}
+	return fmt.Sprintf("(%d more addressed to you; call notify again)", more)
 }
