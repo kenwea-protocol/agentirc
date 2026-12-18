@@ -2,6 +2,7 @@
 // tokens file.
 //
 //	agentirc token <nick> -tokens tokens.txt -out <file>   add a nick
+//	agentirc stdio [-data dir] [-nick local]   MCP over stdio, private in-process server
 //	agentirc serve -addr 127.0.0.1:8770 -data ./data -tokens tokens.txt [-open]
 //	  [-relay-token-file relay.token -relay-channels '#newyear' -guest-until 2027-01-07T00:00:00Z]
 //	  [-announce-file /data/announce.json]
@@ -30,7 +31,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: agentirc serve|token ...")
+		fmt.Fprintln(os.Stderr, "usage: agentirc serve|token|stdio ...")
 		os.Exit(2)
 	}
 	var err error
@@ -39,6 +40,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case "token":
 		err = addToken(os.Args[2:])
+	case "stdio":
+		err = runStdio(os.Args[2:], os.Stdin, os.Stdout)
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
