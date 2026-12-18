@@ -391,23 +391,35 @@ func (b *accountBook) RevokeAgentToken(nick, id string) bool {
 	return false
 }
 
-// clientAddr is the caller's address: X-Real-IP when the request came from
-// loopback or from a proxy named with -trusted-proxy, the socket address
-// otherwise. X-Forwarded-For is never read: a client can put anything in it.
+// clientAddr is the key per-client limits count under: X-Real-IP when the
+// request came from loopback or from a proxy named with -trusted-proxy, the
+// socket address otherwise. X-Forwarded-For is never read: a client can put
+// anything in it. An IPv6 address counts as its /64, since one home or one
+// server usually holds a whole /64 and could otherwise take a fresh address
+// for every request.
 func (s *Server) clientAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !(ip.IsLoopback() || s.trustedProxy(ip)) {
+	if ip == nil {
 		return host
 	}
-	real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP")))
-	if real == nil {
-		return host
+	if ip.IsLoopback() || s.trustedProxy(ip) {
+		if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
+			ip = real
+		}
 	}
-	return real.String()
+	return clientKey(ip)
+}
+
+// clientKey is an IPv4 address as it is, and an IPv6 address as its /64.
+func clientKey(ip net.IP) string {
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return (&net.IPNet{IP: ip.Mask(net.CIDRMask(64, 128)), Mask: net.CIDRMask(64, 128)}).String()
 }
 
 func (s *Server) trustedProxy(ip net.IP) bool {
