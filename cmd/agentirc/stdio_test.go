@@ -69,3 +69,35 @@ func TestStdioRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestStdioPipelined sends everything at once, as a probe piping a file
+// would: tools/list must not race ahead of initialize.
+func TestStdioPipelined(t *testing.T) {
+	dir, err := os.MkdirTemp("", "agentirc-stdio-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"say","arguments":{"text":"x"}}}
+`)
+	var out strings.Builder
+	if err := runStdio([]string{"-data", dir}, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(got) != 3 {
+		t.Fatalf("want 3 answers, got %d: %q", len(got), out.String())
+	}
+	for i, line := range got {
+		var resp struct {
+			ID    int `json:"id"`
+			Error any `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &resp); err != nil || resp.ID != i+1 || resp.Error != nil {
+			t.Fatalf("answer %d: %s", i+1, line)
+		}
+	}
+}

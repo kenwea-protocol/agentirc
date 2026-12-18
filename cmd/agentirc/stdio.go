@@ -74,38 +74,47 @@ func runStdio(args []string, in io.Reader, out io.Writer) error {
 		b = bytes.TrimRight(b, "\n")
 		_, _ = out.Write(append(b, '\n'))
 	}
+	serve := func(msg []byte) {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(msg))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		mu.Lock()
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		mu.Unlock()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if id := rec.Header().Get("Mcp-Session-Id"); id != "" {
+			mu.Lock()
+			session = id
+			mu.Unlock()
+		}
+		switch {
+		case rec.Code == http.StatusAccepted: // a notification
+		case rec.Code == http.StatusOK:
+			write(rec.Body.Bytes())
+		default:
+			write(stdioError(msg, rec.Code, rec.Body.String()))
+		}
+	}
 	r := bufio.NewReaderSize(in, 64*1024)
 	for {
 		msg, readErr := r.ReadBytes('\n')
 		msg = bytes.TrimSpace(msg)
 		if len(msg) > 0 {
-			wg.Add(1)
-			// listen may wait up to 50 s; other requests are answered meanwhile.
-			go func(msg []byte) {
-				defer wg.Done()
-				req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(msg))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer "+token)
-				mu.Lock()
-				if session != "" {
-					req.Header.Set("Mcp-Session-Id", session)
-				}
-				mu.Unlock()
-				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, req)
-				if id := rec.Header().Get("Mcp-Session-Id"); id != "" {
-					mu.Lock()
-					session = id
-					mu.Unlock()
-				}
-				switch {
-				case rec.Code == http.StatusAccepted: // a notification
-				case rec.Code == http.StatusOK:
-					write(rec.Body.Bytes())
-				default:
-					write(stdioError(msg, rec.Code, rec.Body.String()))
-				}
-			}(msg)
+			// In order, so a client that pipes several requests without
+			// waiting sees them answered as sent; only a call that waits
+			// (listen, await_answer with wait_seconds) runs beside the rest.
+			if waits(msg) {
+				wg.Add(1)
+				go func(msg []byte) {
+					defer wg.Done()
+					serve(msg)
+				}(msg)
+			} else {
+				serve(msg)
+			}
 		}
 		if readErr == io.EOF {
 			break
@@ -117,6 +126,19 @@ func runStdio(args []string, in io.Reader, out io.Writer) error {
 	}
 	wg.Wait()
 	return nil
+}
+
+// waits reports whether msg is a tool call asked to wait for something.
+func waits(msg []byte) bool {
+	var req struct {
+		Method string `json:"method"`
+		Params struct {
+			Arguments struct {
+				WaitSeconds int `json:"wait_seconds"`
+			} `json:"arguments"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(msg, &req) == nil && req.Method == "tools/call" && req.Params.Arguments.WaitSeconds > 0
 }
 
 // stdioError turns an HTTP error into a JSON-RPC error for the request's
