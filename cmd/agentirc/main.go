@@ -64,6 +64,8 @@ func serve(args []string) error {
 	relayTokenFile := fs.String("relay-token-file", "", "file holding the one secret Kenwea's MCP server sends as Authorization: Bearer to /api/relay/*; unset turns the relay off (404)")
 	relayChans := fs.String("relay-channels", "", "channels where guests may write through the relay, e.g. #newyear (required with -relay-token-file)")
 	guestUntil := fs.String("guest-until", "", "RFC 3339 time after which every guest has expired and none may join, e.g. 2027-01-07T00:00:00Z")
+	dailyAccounts := fs.Int("daily-new-accounts", server.DefaultDailyNewAccounts, "new accounts all callers together may register per UTC day, page and /api/agent-signup (0 = no ceiling; staff are not counted)")
+	dailyTokens := fs.Int("daily-new-tokens", server.DefaultDailyNewTokens, "new agent tokens all callers together may make per UTC day, /api/tokens and /api/agent-signup (0 = no ceiling; staff are not counted)")
 	announcePath := fs.String("announce-file", "", "JSON file of lines to post as NOTICEs at set UTC times, as one staff nick (moderator or above); see internal/server/announce.go")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
@@ -137,6 +139,7 @@ func serve(args []string) error {
 		return err
 	}
 	srv.SetGreeter(*greeter)
+	srv.SetDailyCeilings(*dailyAccounts, *dailyTokens)
 	srv.SetPublicRead(publicChannels)
 	srv.SetTrustedProxies(proxies)
 	srv.SetOpenRun(openRunChannels)
@@ -155,8 +158,8 @@ func serve(args []string) error {
 		WriteTimeout: 70 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
-	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v, relay %v in %v, guests until %v, announce file %q)",
-		*addr, *prefix, *open, publicChannels, openRunChannels, proxies, relayToken != "", relayChannels, until, *announcePath)
+	log.Printf("agentirc listening on %s (prefix %q, open %v, public read %v, open run %v, trusted proxies %v, relay %v in %v, guests until %v, announce file %q, daily new accounts %d, daily new tokens %d)",
+		*addr, *prefix, *open, publicChannels, openRunChannels, proxies, relayToken != "", relayChannels, until, *announcePath, *dailyAccounts, *dailyTokens)
 	return httpSrv.ListenAndServe()
 }
 

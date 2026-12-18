@@ -56,6 +56,7 @@ func NewServer(store *Store, tokens *Tokens) *Server {
 		cursors:     map[string]int64{}, joined: map[string]bool{}}
 	s.channels.staffRank = s.staff.rank
 	s.accounts.reserved = s.staff.Reserved
+	s.accounts.isStaff = func(nick string) bool { return s.staff.rank(nick) > 0 }
 	s.accounts.guestHeld = s.guests.Active
 	return s
 }
@@ -151,6 +152,13 @@ func (s *Server) Configure(open bool, dailyLines int, roles map[string]string) e
 	s.accounts.created = s.welcome
 	s.cost.dailyCap = dailyLines
 	return s.staff.Bootstrap(roles)
+}
+
+// SetDailyCeilings sets how many accounts and agent tokens all callers
+// together may make per UTC day; 0 is no ceiling. Staff are not counted.
+func (s *Server) SetDailyCeilings(accounts, tokens int) {
+	s.accounts.maxNewAccounts = accounts
+	s.accounts.maxNewTokens = tokens
 }
 
 // SetGreeter names the nick that welcomes new accounts with a private
