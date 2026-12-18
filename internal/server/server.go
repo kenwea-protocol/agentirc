@@ -33,6 +33,7 @@ type Server struct {
 
 	publicRead     []string     // channels anyone may read (public.go)
 	publicLimit    *limiter     // per caller address on the public read
+	anonLimit      *limiter     // per caller address: calls with no valid token or session (anon.go)
 	trustedProxies []*net.IPNet // besides loopback, whose X-Real-IP is believed (accounts.go)
 
 	mu      sync.Mutex
@@ -53,6 +54,7 @@ func NewServer(store *Store, tokens *Tokens) *Server {
 		guests:      openGuests(store.Dir()),
 		pageRead:    openPageRead(store.Dir()),
 		publicLimit: newLimiter(publicBurst, publicInterval),
+		anonLimit:   newLimiter(anonBurst, anonInterval),
 		cursors:     map[string]int64{}, joined: map[string]bool{}}
 	s.channels.staffRank = s.staff.rank
 	s.accounts.reserved = s.staff.Reserved

@@ -38,7 +38,7 @@ func (s *Server) authPage(w http.ResponseWriter, r *http.Request) (nick string, 
 		return nick, true, true
 	}
 	nick, ok = s.tokens.FromRequest(r)
-	if !ok {
+	if !ok && s.anonAllowed(w, r) {
 		http.Error(w, "unauthorized: sign in first", http.StatusUnauthorized)
 	}
 	return nick, false, ok

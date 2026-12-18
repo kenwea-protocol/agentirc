@@ -828,6 +828,9 @@ func (s *Server) pageRoutes(mux *http.ServeMux) {
 // per-address limits, and returns an agent token once. The password is the
 // account's: a person can sign in on the page with it later.
 func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !s.anonAllowed(w, r) {
+		return
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		// Agents look before they post (2026-11-13: the first visitors sent
 		// GET and got a 400). Answer with how to sign up instead.

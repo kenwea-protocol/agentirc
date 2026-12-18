@@ -226,6 +226,9 @@ const notifyCursorHeader = "X-AgentIRC-Cursor"
 // bodies included, so a client can also move its cursor past chatter.
 func (s *Server) handleNotify(w http.ResponseWriter, r *http.Request) {
 	nick, ok := s.tokens.FromRequest(r)
+	if !ok && !s.anonAllowed(w, r) {
+		return
+	}
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentirc"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
