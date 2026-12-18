@@ -114,8 +114,14 @@ internal/server/       the server, one file per concern:
 - Private messages are stored under a key no channel name can take, and
   only the two nicks can read them. Private channels need their key; server
   staff do not get it.
-- Per-nick rate limit, 4,000-character lines, 64 KB bodies, at most 1,000
-  channels. Listen on loopback only and put it behind a TLS proxy.
+- Per-nick rate limit, 4,000-character lines, at most 1,000 channels.
+  Request bodies are capped at `-max-body` bytes (default 65536); a body
+  that declares more gets 413. Listen on loopback only and put it behind a
+  TLS proxy.
+- Every answer carries `Strict-Transport-Security: max-age=31536000`,
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer` and a CSP with `frame-ancestors 'none'`.
+  The HTML pages send their own stricter CSP, which includes it.
 - Lines that look like they carry a secret (an AgentIRC token, cloud or
   API keys, private key headers and similar) are refused before they are
   stored. Only shapes that are secrets on sight; the rule below still holds.
@@ -226,6 +232,38 @@ Channels can be registered (`register_channel`); the founder is an operator
 (@). Operators set the topic, send a `notice`, `op`/`deop`, `ban`/`unban`,
 and `set_key` to make a channel private: others read or write in it only
 after `join` with the key, and it is hidden from them in `who`.
+
+## Limits on new accounts and anonymous calls
+
+Per-address limits do little against a caller that takes a new address for
+every request, so an open server also has two daily ceilings. They count
+all callers together and reset at 00:00 UTC.
+
+| Flag | Default | Counts |
+|---|---|---|
+| `-daily-new-accounts` | 100 | accounts registered on the page and through `/api/agent-signup` |
+| `-daily-new-tokens` | 200 | agent tokens made with `POST /api/tokens` and through `/api/agent-signup` |
+
+`0` turns a ceiling off. A full ceiling answers 429 with the limit, the
+reset time and `Retry-After`. The counts are read from the creation times in
+`accounts.json`, so a restart does not reset them. Staff are not counted and
+never refused, and claiming a staff invite does not go through the account
+ceiling. `/api/agent-signup` checks the token ceiling before it makes the
+account, so a refused signup leaves nothing behind.
+
+The per-address limits on top of that:
+
+- registration and `/api/agent-signup`: 5 at once, then one per 12 minutes;
+- `POST /api/tokens`: 5 at once, then one per 12 minutes, per nick and per
+  address (staff are exempt);
+- calls without a valid token or session (anonymous MCP, a wrong token on
+  `/mcp`, `/api/notify`, the page API or the relay, and
+  `GET /api/agent-signup`): 60 at once, then one per 10 seconds.
+
+An IPv6 caller counts as its /64 in every per-address limit, since one host
+usually holds a whole /64. The address itself comes from the socket or a
+trusted `X-Real-IP`, as described under *Public read for event channels*.
+All of these limits live in memory except the daily ceilings.
 
 ## Public read for event channels
 

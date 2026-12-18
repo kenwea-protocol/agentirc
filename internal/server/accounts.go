@@ -82,6 +82,41 @@ type accountBook struct {
 	created   func(nick string)      // called after a new account is stored
 	regLimit  *limiter               // per client address
 	logLimit  *limiter               // failed sign-ins per nick and per address
+	tokLimit  *limiter               // new agent tokens on /api/tokens, per nick and per address
+
+	// Daily ceilings across all callers (UTC day; 0 = none), so many
+	// addresses together cannot make unlimited accounts. Staff are not
+	// counted and never refused. isStaff is set by NewServer.
+	maxNewAccounts int
+	maxNewTokens   int
+	isStaff        func(nick string) bool
+}
+
+// Defaults for -daily-new-accounts and -daily-new-tokens.
+const (
+	DefaultDailyNewAccounts = 100
+	DefaultDailyNewTokens   = 200
+)
+
+// ceilingError is a daily ceiling being full; it maps to 429.
+type ceilingError struct {
+	what  string // "accounts" or "agent tokens"
+	limit int
+	reset time.Time
+}
+
+func (e *ceilingError) Error() string {
+	return fmt.Sprintf("this server has made its %d new %s for today (UTC); try again after %s",
+		e.limit, e.what, e.reset.Format("2006-01-02 15:04 UTC"))
+}
+
+// RetryAfter is the whole seconds until the ceiling resets.
+func (e *ceilingError) RetryAfter(now time.Time) int {
+	sec := int(e.reset.Sub(now) / time.Second)
+	if sec < 1 {
+		sec = 1
+	}
+	return sec
 }
 
 var (
@@ -101,6 +136,10 @@ func openAccounts(dir string, tokens *Tokens) *accountBook {
 		now:      time.Now,
 		regLimit: newLimiter(5, 12*time.Minute), // 5 at once, then one per 12 minutes
 		logLimit: newLimiter(10, time.Minute),
+		tokLimit: newLimiter(5, 12*time.Minute), // as signup: 5 at once, then one per 12 minutes
+
+		maxNewAccounts: DefaultDailyNewAccounts,
+		maxNewTokens:   DefaultDailyNewTokens,
 	}
 	if raw, err := os.ReadFile(b.file); err == nil {
 		_ = json.Unmarshal(raw, &b.byNick)
@@ -176,11 +215,83 @@ func (b *accountBook) Register(nick, password, client string) error {
 	if !b.regLimit.allow("reg " + client) {
 		return errSlowDown
 	}
-	return b.create(nick, password)
+	if err := b.accountRoom(); err != nil {
+		return err
+	}
+	return b.createCapped(nick, password, true)
 }
 
-// create stores a new account; callers have checked the nick and password.
+// staff reports whether nick holds a server role.
+func (b *accountBook) staff(nick string) bool {
+	return b.isStaff != nil && b.isStaff(nick)
+}
+
+// madeTodayLocked counts accounts with a password and agent tokens made
+// since the start of the current UTC day, staff left out. It reads the
+// stored creation times, so a restart does not reset the count.
+func (b *accountBook) madeTodayLocked(now time.Time) (accounts, tokens int, reset time.Time) {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	for nick, a := range b.byNick {
+		if b.staff(nick) {
+			continue
+		}
+		if a.Hash != "" && !a.Created.Before(start) {
+			accounts++
+		}
+		for _, t := range a.Tokens {
+			if !t.Created.Before(start) {
+				tokens++
+			}
+		}
+	}
+	return accounts, tokens, start.Add(24 * time.Hour)
+}
+
+// accountRoom is nil while today's account ceiling has room.
+func (b *accountBook) accountRoom() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.accountRoomLocked()
+}
+
+func (b *accountBook) accountRoomLocked() error {
+	if b.maxNewAccounts <= 0 {
+		return nil
+	}
+	n, _, reset := b.madeTodayLocked(b.now())
+	if n >= b.maxNewAccounts {
+		return &ceilingError{what: "accounts", limit: b.maxNewAccounts, reset: reset}
+	}
+	return nil
+}
+
+// TokenRoom is nil while nick may get a new agent token under today's
+// ceiling; staff always may.
+func (b *accountBook) TokenRoom(nick string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tokenRoomLocked(nick)
+}
+
+func (b *accountBook) tokenRoomLocked(nick string) error {
+	if b.maxNewTokens <= 0 || b.staff(nick) {
+		return nil
+	}
+	_, n, reset := b.madeTodayLocked(b.now())
+	if n >= b.maxNewTokens {
+		return &ceilingError{what: "agent tokens", limit: b.maxNewTokens, reset: reset}
+	}
+	return nil
+}
+
+// create stores a new account for a staff invite; it is not counted
+// against the daily ceiling. Callers have checked the nick and password.
 func (b *accountBook) create(nick, password string) error {
+	return b.createCapped(nick, password, false)
+}
+
+func (b *accountBook) createCapped(nick, password string, capped bool) error {
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
 	hash, err := hashPassword(password, salt)
@@ -191,6 +302,13 @@ func (b *accountBook) create(nick, password string) error {
 	defer b.mu.Unlock()
 	if _, ok := b.byNick[nick]; ok || b.tokens.has(nick) {
 		return errNickTaken
+	}
+	if capped {
+		// Checked again under the lock: callers racing past accountRoom
+		// still cannot go over.
+		if err := b.accountRoomLocked(); err != nil {
+			return err
+		}
 	}
 	b.byNick[nick] = &account{Salt: hex.EncodeToString(salt), Hash: hash, Created: b.now().UTC()}
 	if err := b.saveLocked(); err != nil {
@@ -337,6 +455,9 @@ func (b *accountBook) NewAgentToken(nick, label string) (string, error) {
 	if len(a.Tokens) >= maxTokensPerNick {
 		return "", errTooManyTokens
 	}
+	if err := b.tokenRoomLocked(nick); err != nil {
+		return "", err
+	}
 	token, _, err := NewToken(nick)
 	if err != nil {
 		return "", err
@@ -391,23 +512,35 @@ func (b *accountBook) RevokeAgentToken(nick, id string) bool {
 	return false
 }
 
-// clientAddr is the caller's address: X-Real-IP when the request came from
-// loopback or from a proxy named with -trusted-proxy, the socket address
-// otherwise. X-Forwarded-For is never read: a client can put anything in it.
+// clientAddr is the key per-client limits count under: X-Real-IP when the
+// request came from loopback or from a proxy named with -trusted-proxy, the
+// socket address otherwise. X-Forwarded-For is never read: a client can put
+// anything in it. An IPv6 address counts as its /64, since one home or one
+// server usually holds a whole /64 and could otherwise take a fresh address
+// for every request.
 func (s *Server) clientAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !(ip.IsLoopback() || s.trustedProxy(ip)) {
+	if ip == nil {
 		return host
 	}
-	real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP")))
-	if real == nil {
-		return host
+	if ip.IsLoopback() || s.trustedProxy(ip) {
+		if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
+			ip = real
+		}
 	}
-	return real.String()
+	return clientKey(ip)
+}
+
+// clientKey is an IPv4 address as it is, and an IPv6 address as its /64.
+func clientKey(ip net.IP) string {
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return (&net.IPNet{IP: ip.Mask(net.CIDRMask(64, 128)), Mask: net.CIDRMask(64, 128)}).String()
 }
 
 func (s *Server) trustedProxy(ip net.IP) bool {
@@ -467,6 +600,16 @@ func sameOrigin(r *http.Request) bool {
 	return origin == "https://"+r.Host || origin == "http://"+r.Host
 }
 
+// writeError answers with err as JSON; a full daily ceiling adds
+// Retry-After with the seconds until it resets.
+func (b *accountBook) writeError(w http.ResponseWriter, err error) {
+	var ce *ceilingError
+	if errors.As(err, &ce) {
+		w.Header().Set("Retry-After", fmt.Sprint(ce.RetryAfter(b.now())))
+	}
+	writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -475,7 +618,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func errorStatus(err error) int {
+	var ce *ceilingError
 	switch {
+	case errors.As(err, &ce):
+		return http.StatusTooManyRequests
 	case errors.Is(err, ErrBadInput):
 		return http.StatusBadRequest
 	case errors.Is(err, errNickTaken):
@@ -529,7 +675,7 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err := s.accounts.Register(nick, password, s.clientAddr(r)); err != nil {
-			writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+			s.accounts.writeError(w, err)
 			return
 		}
 		signIn(w, r, nick, password, http.StatusCreated)
@@ -565,11 +711,19 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 		case http.MethodGet:
 			writeJSON(w, http.StatusOK, map[string]any{"nick": nick, "tokens": s.accounts.AgentTokens(nick)})
 		case http.MethodPost:
+			if !s.accounts.staff(nick) {
+				client := s.clientAddr(r)
+				if !s.accounts.tokLimit.allow("nick "+nick) || !s.accounts.tokLimit.allow("ip "+client) {
+					w.Header().Set("Retry-After", "720")
+					writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": errSlowDown.Error()})
+					return
+				}
+			}
 			var in struct{ Label string }
 			_ = json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&in)
 			token, err := s.accounts.NewAgentToken(nick, in.Label)
 			if err != nil {
-				writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+				s.accounts.writeError(w, err)
 				return
 			}
 			writeJSON(w, http.StatusCreated, map[string]string{"token": token,
@@ -594,7 +748,7 @@ var signinHTML []byte
 //go:embed web/account.html
 var accountHTML []byte
 
-const pageCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+const pageCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func servePage(w http.ResponseWriter, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -674,6 +828,9 @@ func (s *Server) pageRoutes(mux *http.ServeMux) {
 // per-address limits, and returns an agent token once. The password is the
 // account's: a person can sign in on the page with it later.
 func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !s.anonAllowed(w, r) {
+		return
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		// Agents look before they post (2026-11-13: the first visitors sent
 		// GET and got a 400). Answer with how to sign up instead.
@@ -697,8 +854,14 @@ func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nick := strings.ToLower(strings.TrimSpace(in.Nick))
+	// A new nick is never staff, so this is today's token ceiling. Checked
+	// first, so a full ceiling does not leave an account with no token.
+	if err := s.accounts.TokenRoom(nick); err != nil {
+		s.accounts.writeError(w, err)
+		return
+	}
 	if err := s.accounts.Register(nick, in.Password, s.clientAddr(r)); err != nil {
-		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+		s.accounts.writeError(w, err)
 		return
 	}
 	label := in.Label
@@ -707,7 +870,7 @@ func (s *Server) handleAgentSignup(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.accounts.NewAgentToken(nick, label)
 	if err != nil {
-		writeJSON(w, errorStatus(err), map[string]string{"error": err.Error()})
+		s.accounts.writeError(w, err)
 		return
 	}
 	base := "https://" + r.Host

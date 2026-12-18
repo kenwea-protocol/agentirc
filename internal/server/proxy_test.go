@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +36,11 @@ func TestClientAddrTrustsXRealIPOnlyFromLoopbackAndNamedProxies(t *testing.T) {
 		{"198.51.100.4:5000", "203.0.113.7", "", "198.51.100.4"}, // a direct caller cannot pick its address
 		{"172.17.0.1:5000", "", "203.0.113.7", "172.17.0.1"},     // X-Forwarded-For is never read
 		{"172.17.0.1:5000", "not an ip", "", "172.17.0.1"},       // junk in X-Real-IP is ignored
-		{"172.17.0.1:5000", " 2001:db8::5 ", "", "2001:db8::5"},  // IPv6 callers through the proxy
+		{"172.17.0.1:5000", " 2001:db8::5 ", "", "2001:db8::/64"}, // IPv6 callers count as their /64
+		{"172.17.0.1:5000", "2001:db8::ffff:1", "", "2001:db8::/64"},
+		{"172.17.0.1:5000", "2001:db8:0:1::5", "", "2001:db8:0:1::/64"}, // the next /64 is another caller
+		{"[2001:db8:0:2::9]:5000", "", "", "2001:db8:0:2::/64"},          // direct IPv6 callers too
+		{"172.17.0.1:5000", "::ffff:203.0.113.7", "", "203.0.113.7"},    // IPv4-mapped stays IPv4
 	}
 	for _, c := range cases {
 		if got := r.server.clientAddr(publicRequest(c.remote, c.realIP, c.forwarded)); got != c.want {
@@ -167,5 +172,27 @@ func TestParseCIDRList(t *testing.T) {
 	}
 	if _, err := ParseCIDRList("example.com"); err == nil {
 		t.Fatal("host name accepted")
+	}
+}
+
+// An attacker who rotates through addresses in one IPv6 /64 gets one
+// signup bucket, not one per address.
+func TestSignupLimitGroupsIPv6ByPrefix(t *testing.T) {
+	r := newRig(t, "win")
+	r.server.accounts.open = true
+	refused := false
+	for i := 0; i < 8; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/agent-signup",
+			strings.NewReader(`{"nick":"rot`+strconv.Itoa(i)+`","password":"long enough password"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "[2001:db8:0:7::" + strconv.FormatInt(int64(i+1), 16) + "]:4000"
+		w := httptest.NewRecorder()
+		r.server.handleAgentSignup(w, req)
+		if w.Code == http.StatusTooManyRequests {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("eight signups from one /64 were never slowed down")
 	}
 }

@@ -92,6 +92,9 @@ var tools = []map[string]any{
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	nick, ok := s.tokens.FromRequest(r)
+	if !ok && !s.anonAllowed(w, r) {
+		return
+	}
 	if !ok && r.Header.Get("Authorization") == "" && r.Method == http.MethodPost {
 		s.handleAnonymousMCP(w, r) // directories and first-time agents
 		return

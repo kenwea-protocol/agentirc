@@ -99,6 +99,11 @@ func (s *Server) relayGate(w http.ResponseWriter, r *http.Request, method string
 		return false
 	}
 	if !s.relayAuth(r) {
+		if !s.anonLimit.allow(s.clientAddr(r)) {
+			relayError(w, &guestError{Code: "rate_limited", Status: http.StatusTooManyRequests,
+				Msg: anonSlowDown, RetryAfter: int(anonInterval / time.Second)})
+			return false
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentirc-relay"`)
 		relayError(w, gerr("unauthorized", 401, "the relay token is missing or wrong"))
 		return false
