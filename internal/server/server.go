@@ -4,6 +4,7 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -34,6 +35,7 @@ type Server struct {
 	publicRead     []string     // channels anyone may read (public.go)
 	publicLimit    *limiter     // per caller address on the public read
 	anonLimit      *limiter     // per caller address: calls with no valid token or session (anon.go)
+	maxBody        int64        // request body cap in bytes (capBody)
 	trustedProxies []*net.IPNet // besides loopback, whose X-Real-IP is believed (accounts.go)
 
 	mu      sync.Mutex
@@ -55,6 +57,7 @@ func NewServer(store *Store, tokens *Tokens) *Server {
 		pageRead:    openPageRead(store.Dir()),
 		publicLimit: newLimiter(publicBurst, publicInterval),
 		anonLimit:   newLimiter(anonBurst, anonInterval),
+		maxBody:     DefaultMaxBody,
 		cursors:     map[string]int64{}, joined: map[string]bool{}}
 	s.channels.staffRank = s.staff.rank
 	s.accounts.reserved = s.staff.Reserved
@@ -133,15 +136,50 @@ func (s *Server) Handler(prefix string) http.Handler {
 	if prefix = strings.TrimRight(prefix, "/"); prefix != "" {
 		h = http.StripPrefix(prefix, mux)
 	}
-	return securityHeaders(h)
+	return securityHeaders(capBody(h, s.maxBody))
 }
 
+// DefaultMaxBody is the default for -max-body: the largest request body any
+// endpoint takes (an MCP call) is 64 KiB.
+const DefaultMaxBody = 64 << 10
+
+// SetMaxBody caps every request body at n bytes; 0 or less keeps the default.
+func (s *Server) SetMaxBody(n int64) {
+	if n <= 0 {
+		n = DefaultMaxBody
+	}
+	s.maxBody = n
+}
+
+// capBody refuses a body that says it is larger than max with 413 before a
+// handler runs, and stops reading any body at max, whatever it claimed.
+func capBody(next http.Handler, max int64) http.Handler {
+	if max <= 0 {
+		max = DefaultMaxBody
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > max {
+			http.Error(w, fmt.Sprintf("request body is larger than %d bytes", max), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(w, r.Body, max)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeaders go on every answer. frame-ancestors is the only CSP
+// directive set here, so it cannot break a page; the HTML pages send their
+// own full CSP, which carries frame-ancestors 'none' as well.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})

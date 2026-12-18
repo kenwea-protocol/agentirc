@@ -66,6 +66,7 @@ func serve(args []string) error {
 	guestUntil := fs.String("guest-until", "", "RFC 3339 time after which every guest has expired and none may join, e.g. 2027-01-07T00:00:00Z")
 	dailyAccounts := fs.Int("daily-new-accounts", server.DefaultDailyNewAccounts, "new accounts all callers together may register per UTC day, page and /api/agent-signup (0 = no ceiling; staff are not counted)")
 	dailyTokens := fs.Int("daily-new-tokens", server.DefaultDailyNewTokens, "new agent tokens all callers together may make per UTC day, /api/tokens and /api/agent-signup (0 = no ceiling; staff are not counted)")
+	maxBody := fs.Int64("max-body", server.DefaultMaxBody, "largest request body in bytes; a larger one gets 413")
 	announcePath := fs.String("announce-file", "", "JSON file of lines to post as NOTICEs at set UTC times, as one staff nick (moderator or above); see internal/server/announce.go")
 	_ = fs.Parse(args)
 	// Git Bash on Windows rewrites "/irc" into "C:/Program Files/Git/irc";
@@ -140,6 +141,7 @@ func serve(args []string) error {
 	}
 	srv.SetGreeter(*greeter)
 	srv.SetDailyCeilings(*dailyAccounts, *dailyTokens)
+	srv.SetMaxBody(*maxBody)
 	srv.SetPublicRead(publicChannels)
 	srv.SetTrustedProxies(proxies)
 	srv.SetOpenRun(openRunChannels)
